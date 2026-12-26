@@ -12,9 +12,9 @@ import {
 } from "react-native";
 import { api } from "./src/api";
 import { clearToken, loadToken, saveToken } from "./src/storage";
-import type { FriendRequest, Game, User } from "./src/types";
+import type { FriendRequest, Game, PersonalStats, User } from "./src/types";
 
-type Tab = "games" | "friends" | "account";
+type Tab = "games" | "history" | "friends" | "account";
 type AuthMode = "login" | "register";
 
 const colors = {
@@ -33,6 +33,15 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [tab, setTab] = useState<Tab>("games");
   const [games, setGames] = useState<Game[]>([]);
+  const [stats, setStats] = useState<PersonalStats>({
+    nightsAttended: 0,
+    nightsLogged: 0,
+    gamesPlayed: 0,
+    wins: 0,
+    losses: 0,
+    ties: 0,
+    winPercent: 0,
+  });
   const [friends, setFriends] = useState<User[]>([]);
   const [requests, setRequests] = useState<FriendRequest[]>([]);
   const [error, setError] = useState("");
@@ -51,13 +60,22 @@ export default function App() {
   const [notes, setNotes] = useState("");
   const [inviteIds, setInviteIds] = useState<string[]>([]);
   const [selectedGame, setSelectedGame] = useState<Game | null>(null);
+  const [gamesPlayed, setGamesPlayed] = useState("0");
+  const [wins, setWins] = useState("0");
+  const [losses, setLosses] = useState("0");
+  const [ties, setTies] = useState("0");
 
   async function refresh(nextToken = token) {
     if (!nextToken) return;
-    const [gameData, friendData] = await Promise.all([api.games(nextToken), api.friends(nextToken)]);
+    const [gameData, friendData, statsData] = await Promise.all([
+      api.games(nextToken),
+      api.friends(nextToken),
+      api.stats(nextToken),
+    ]);
     setGames(gameData.games);
     setFriends(friendData.friends);
     setRequests(friendData.requests);
+    setStats(statsData.stats);
   }
 
   useEffect(() => {
@@ -77,8 +95,8 @@ export default function App() {
     })();
   }, []);
 
-  const upcoming = useMemo(() => games.filter((game) => !game.result), [games]);
-  const history = useMemo(() => games.filter((game) => game.result), [games]);
+  const upcoming = useMemo(() => games.filter((game) => !game.endedAt && !game.result), [games]);
+  const history = useMemo(() => games.filter((game) => game.endedAt || game.result), [games]);
 
   async function submitAuth() {
     setError("");
@@ -223,22 +241,57 @@ export default function App() {
                   {game.hostName} at {game.locationName}
                 </Text>
                 <Text style={styles.going}>
-                  {game.invites.filter((invite) => invite.status === "going").length} going · {game.invites.length} invited
+                  Going:{" "}
+                  {game.invites
+                    .filter((invite) => invite.status === "going")
+                    .map((invite) => invite.displayName)
+                    .join(", ") || "No one yet"}
                 </Text>
               </Pressable>
             ))}
+          </View>
+        ) : null}
 
-            <Text style={styles.section}>History</Text>
+        {tab === "history" ? (
+          <View>
+            <View style={styles.card}>
+              <Text>Nights attended: {stats.nightsAttended}</Text>
+              <Text>Nights logged: {stats.nightsLogged}</Text>
+              <Text>Games played: {stats.gamesPlayed}</Text>
+              <Text>Wins: {stats.wins}</Text>
+              <Text>Losses: {stats.losses}</Text>
+              <Text>Ties: {stats.ties}</Text>
+              <Text style={styles.going}>Win percentage: {stats.winPercent}%</Text>
+            </View>
             {history.map((game) => (
-              <View key={game.id} style={styles.card}>
+              <Pressable
+                key={game.id}
+                style={styles.card}
+                onPress={() => {
+                  setSelectedGame(game);
+                  setGamesPlayed(String(game.myStats?.gamesPlayed ?? 0));
+                  setWins(String(game.myStats?.wins ?? 0));
+                  setLosses(String(game.myStats?.losses ?? 0));
+                  setTies(String(game.myStats?.ties ?? 0));
+                }}
+              >
                 <Text style={styles.cardTitle}>{game.title}</Text>
                 <Text style={styles.muted}>{game.gameDate}</Text>
                 <Text>
                   {game.result?.winnerKind === "team"
                     ? `${game.result.teamName} won`
-                    : `${game.result?.winners.map((winner) => winner.name).join(" & ")} won`}
+                    : game.result
+                      ? `${game.result.winners.map((winner) => winner.name).join(" & ")} won`
+                      : "Night over"}
                 </Text>
-              </View>
+                <Text style={styles.muted}>
+                  Attended:{" "}
+                  {game.invites
+                    .filter((invite) => invite.status === "going")
+                    .map((invite) => invite.displayName)
+                    .join(", ") || "No one yet"}
+                </Text>
+              </Pressable>
             ))}
           </View>
         ) : null}
@@ -351,7 +404,7 @@ export default function App() {
             </Text>
             {selectedGame.notes ? <Text style={styles.muted}>{selectedGame.notes}</Text> : null}
             <View style={styles.rsvpRow}>
-              {(["going", "maybe", "cant"] as const).map((status) => (
+              {(["going", "maybe", "waitlist", "cant"] as const).map((status) => (
                 <Pressable
                   key={status}
                   style={styles.smallBtn}
@@ -361,15 +414,65 @@ export default function App() {
                     await refresh();
                   }}
                 >
-                  <Text style={styles.smallBtnText}>{status === "cant" ? "Can't" : status}</Text>
+                  <Text style={styles.smallBtnText}>
+                    {status === "cant" ? "Can't" : status === "waitlist" ? "Waiting room" : status}
+                  </Text>
                 </Pressable>
               ))}
             </View>
-            {selectedGame.invites.map((invite) => (
-              <Text key={invite.userId} style={styles.muted}>
-                {invite.displayName}: {invite.status}
+            {(["going", "maybe", "waitlist", "cant", "invited"] as const).map((status) => (
+              <Text key={status} style={styles.muted}>
+                {status === "cant" ? "Can't" : status === "waitlist" ? "Waiting room" : status[0].toUpperCase() + status.slice(1)}:{" "}
+                {selectedGame.invites
+                  .filter((invite) => invite.status === status)
+                  .map((invite) => invite.displayName)
+                  .join(", ") || "None"}
               </Text>
             ))}
+            {selectedGame.createdBy === user.id && !selectedGame.endedAt && !selectedGame.result ? (
+              <Pressable
+                style={styles.secondary}
+                onPress={async () => {
+                  const updated = await api.endGame(token, selectedGame.id);
+                  setSelectedGame(updated);
+                  await refresh();
+                  setTab("history");
+                }}
+              >
+                <Text>Mark night over</Text>
+              </Pressable>
+            ) : null}
+            {(selectedGame.endedAt || selectedGame.result) &&
+            (selectedGame.createdBy === user.id ||
+              selectedGame.invites.some((invite) => invite.userId === user.id && invite.status === "going")) ? (
+              <View>
+                <Text style={styles.cardTitle}>Your stats for this night</Text>
+                <TextInput style={styles.input} keyboardType="number-pad" placeholder="Games played" value={gamesPlayed} onChangeText={setGamesPlayed} />
+                <TextInput style={styles.input} keyboardType="number-pad" placeholder="Wins" value={wins} onChangeText={setWins} />
+                <TextInput style={styles.input} keyboardType="number-pad" placeholder="Losses" value={losses} onChangeText={setLosses} />
+                <TextInput style={styles.input} keyboardType="number-pad" placeholder="Ties" value={ties} onChangeText={setTies} />
+                <Pressable
+                  style={styles.primary}
+                  onPress={async () => {
+                    try {
+                      const recorded = Number(wins) + Number(losses) + Number(ties);
+                      const updated = await api.saveStats(token, selectedGame.id, {
+                        gamesPlayed: gamesPlayed === "" ? recorded : Number(gamesPlayed),
+                        wins: Number(wins),
+                        losses: Number(losses),
+                        ties: Number(ties),
+                      });
+                      setSelectedGame(updated);
+                      await refresh();
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : "Could not save those stats.");
+                    }
+                  }}
+                >
+                  <Text style={styles.primaryText}>{selectedGame.myStats ? "Update my stats" : "Save my stats"}</Text>
+                </Pressable>
+              </View>
+            ) : null}
             {selectedGame.createdBy === user.id ? (
               <Pressable
                 style={styles.primary}
@@ -398,9 +501,18 @@ export default function App() {
       </ScrollView>
 
       <View style={styles.tabs}>
-        {(["games", "friends", "account"] as const).map((item) => (
-          <Pressable key={item} style={[styles.tab, tab === item && styles.tabActive]} onPress={() => setTab(item)}>
-            <Text style={styles.tabText}>{item === "games" ? "Games" : item === "friends" ? "Friends" : "Account"}</Text>
+        {(["games", "history", "friends", "account"] as const).map((item) => (
+          <Pressable
+            key={item}
+            style={[styles.tab, tab === item && styles.tabActive]}
+            onPress={() => {
+              setTab(item);
+              setSelectedGame(null);
+            }}
+          >
+            <Text style={styles.tabText}>
+              {item === "games" ? "Games" : item === "history" ? "History" : item === "friends" ? "Friends" : "Account"}
+            </Text>
           </Pressable>
         ))}
       </View>

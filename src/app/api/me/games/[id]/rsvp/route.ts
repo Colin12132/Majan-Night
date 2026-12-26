@@ -19,6 +19,6 @@ export async function POST(request: Request, ctx: Ctx) {
   const status = parseRsvpStatus(await readJson(request));
   if (typeof status !== "string") return fail(status.error);
   const game = await rsvpToGame(user.id, id, status);
-  if (!game) return fail("You are not invited to that game night.", 404);
+  if ("error" in game) return fail(game.error, game.status);
   return json(game);
 }

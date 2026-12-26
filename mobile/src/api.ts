@@ -1,4 +1,4 @@
-import type { FriendRequest, Game, User } from "./types";
+import type { FriendRequest, Game, PersonalStats, User } from "./types";
 
 const API_URL = process.env.EXPO_PUBLIC_API_URL ?? "http://127.0.0.1:3000";
 
@@ -30,6 +30,7 @@ export const api = {
   me: (token: string) => request<{ user: User }>("/api/auth/me", token),
   logout: (token: string) => request<{ ok: boolean }>("/api/auth/logout", token, { method: "POST" }),
   games: (token: string) => request<{ games: Game[] }>("/api/me/games", token),
+  stats: (token: string) => request<{ stats: PersonalStats }>("/api/me/stats", token),
   createGame: (token: string, body: Record<string, unknown>) =>
     request<Game>("/api/me/games", token, { method: "POST", body: JSON.stringify(body) }),
   rsvp: (token: string, gameId: string, status: string) =>
@@ -38,6 +39,10 @@ export const api = {
     request<Game>(`/api/me/games/${gameId}/invite`, token, { method: "POST", body: JSON.stringify({ inviteUserIds }) }),
   saveResult: (token: string, gameId: string, body: Record<string, unknown>) =>
     request<Game>(`/api/me/games/${gameId}/result`, token, { method: "POST", body: JSON.stringify(body) }),
+  endGame: (token: string, gameId: string) =>
+    request<Game>(`/api/me/games/${gameId}/end`, token, { method: "POST" }),
+  saveStats: (token: string, gameId: string, body: Record<string, unknown>) =>
+    request<Game>(`/api/me/games/${gameId}/stats`, token, { method: "POST", body: JSON.stringify(body) }),
   friends: (token: string) => request<{ friends: User[]; requests: FriendRequest[] }>("/api/me/friends", token),
   requestFriend: (token: string, username: string) =>
     request<{ ok: boolean }>("/api/me/friends/request", token, { method: "POST", body: JSON.stringify({ username }) }),
