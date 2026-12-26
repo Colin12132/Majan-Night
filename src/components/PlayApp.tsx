@@ -50,6 +50,34 @@ function attendedNames(game: Game): string {
   return goingPreview(game);
 }
 
+function winnerChoices(game: Game): Invite[] {
+  const attended = game.invites.filter((invite) => invite.status === "going" || invite.status === "invited");
+  return attended.length ? attended : game.invites;
+}
+
+function winnerLine(game: Game): string {
+  if (!game.result) return "Winners not logged yet";
+  if (game.result.winnerKind === "team") return `${game.result.teamName} won`;
+  const names = game.result.winners.map((winner) => winner.name);
+  if (names.length === 0) return "Winners not logged yet";
+  if (names.length === 1) return `${names[0]} won`;
+  return `Winners: ${names.join(", ")}`;
+}
+
+function nightGamesLogged(game: Game): number | null {
+  if (!game.playerStats.length) return null;
+  return Math.max(...game.playerStats.map((entry) => entry.gamesPlayed));
+}
+
+function nightRecapLines(game: Game): string[] {
+  const gamesLogged = nightGamesLogged(game);
+  const lines = [winnerLine(game), gamesLogged === null ? "No games logged yet" : `${gamesLogged} game${gamesLogged === 1 ? "" : "s"} logged`];
+  for (const entry of game.playerStats) {
+    lines.push(`${entry.displayName}: ${entry.gamesPlayed} played, ${entry.wins}W ${entry.losses}L ${entry.ties}T`);
+  }
+  return lines;
+}
+
 function goingCount(game: Game): number {
   return game.invites.filter((invite) => invite.status === "going").length;
 }
@@ -103,7 +131,7 @@ export function PlayApp() {
   const [recoveryAccount, setRecoveryAccount] = useState("");
   const [resetToken, setResetToken] = useState("");
   const [notice, setNotice] = useState("");
-  const [emailConfigured, setEmailConfigured] = useState(true);
+  const [emailConfigured, setEmailConfigured] = useState<boolean | null>(null);
   const [accountEmail, setAccountEmail] = useState("");
   const [currentPassword, setCurrentPassword] = useState("");
   const [nextPassword, setNextPassword] = useState("");
@@ -121,11 +149,21 @@ export function PlayApp() {
   const [customSeats, setCustomSeats] = useState("4");
   const [inviteIds, setInviteIds] = useState<string[]>([]);
   const [selectedGame, setSelectedGame] = useState<Game | null>(null);
-  const [winnerId, setWinnerId] = useState("");
+  const [winnerIds, setWinnerIds] = useState<string[]>([]);
   const [gamesPlayed, setGamesPlayed] = useState("0");
   const [wins, setWins] = useState("0");
   const [losses, setLosses] = useState("0");
   const [ties, setTies] = useState("0");
+
+  function selectedWinners(game: Game) {
+    const choices = winnerChoices(game).filter((invite) => winnerIds.includes(invite.userId));
+    if (choices.length) return choices.map((invite) => ({ friendId: invite.userId, name: invite.displayName }));
+    return [{ friendId: user?.id ?? null, name: user?.displayName ?? "Host" }];
+  }
+
+  function toggleWinner(userId: string) {
+    setWinnerIds((current) => (current.includes(userId) ? current.filter((id) => id !== userId) : [...current, userId]));
+  }
 
   function fillStatsForm(game: Game) {
     setGamesPlayed(String(game.myStats?.gamesPlayed ?? 0));
@@ -267,7 +305,13 @@ export function PlayApp() {
 
   function openGame(game: Game) {
     setSelectedGame(game);
-    setWinnerId(game.invites.find((invite) => invite.status === "going")?.userId ?? user?.id ?? "");
+    setWinnerIds(
+      game.result?.winners.map((winner) => winner.friendId).filter((id): id is string => Boolean(id)) ??
+        winnerChoices(game)
+          .filter((invite) => invite.status === "going")
+          .slice(0, 1)
+          .map((invite) => invite.userId),
+    );
     fillStatsForm(game);
   }
 
@@ -323,7 +367,7 @@ export function PlayApp() {
                 : "Reset password"}
           </p>
         )}
-        {!emailConfigured ? (
+        {emailConfigured === false ? (
           <p className="mt-3 text-muted">
             Live email sending is not set up yet. Sign-up and account settings still work. Recovery emails will start
             after a Resend key is added.
@@ -846,14 +890,13 @@ export function PlayApp() {
                       className="mt-2 grid gap-2"
                       onSubmit={async (event) => {
                         event.preventDefault();
-                        const winner =
-                          selectedGame.invites.find((invite) => invite.userId === winnerId) ?? {
-                            userId: user.id,
-                            displayName: user.displayName,
-                          };
+                        if (!winnerIds.length) {
+                          setError("Pick at least one winner.");
+                          return;
+                        }
                         await browserApi.saveResult(token, selectedGame.id, {
                           winnerKind: "individual",
-                          winners: [{ friendId: winner.userId, name: winner.displayName }],
+                          winners: selectedWinners(selectedGame),
                           notes: "Logged from the test app.",
                         });
                         await refresh();
@@ -861,18 +904,19 @@ export function PlayApp() {
                         setTab("history");
                       }}
                     >
-                      <label className="field">
-                        <span>Winner</span>
-                        <select value={winnerId} onChange={(event) => setWinnerId(event.target.value)}>
-                          {selectedGame.invites.map((invite) => (
-                            <option key={invite.userId} value={invite.userId}>
-                              {invite.displayName}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
+                      <p className="font-extrabold text-jade-deep">Winners</p>
+                      {winnerChoices(selectedGame).map((invite) => (
+                        <label key={invite.userId} className="flex min-h-11 items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={winnerIds.includes(invite.userId)}
+                            onChange={() => toggleWinner(invite.userId)}
+                          />
+                          {invite.displayName}
+                        </label>
+                      ))}
                       <button className="primary-btn" type="submit">
-                        Log winner
+                        Log winners
                       </button>
                     </form>
                     <button
@@ -915,13 +959,11 @@ export function PlayApp() {
                 <button key={game.id} type="button" className="card p-4 text-left" onClick={() => openGame(game)}>
                   <p className="text-lg font-bold text-jade-deep">{game.title}</p>
                   <p className="text-muted">{game.gameDate}</p>
-                  <p>
-                    {game.result
-                      ? game.result.winnerKind === "team"
-                        ? `${game.result.teamName} won`
-                        : `${game.result.winners.map((winner) => winner.name).join(" & ")} won`
-                      : "Night over"}
-                  </p>
+                  {nightRecapLines(game).map((line) => (
+                    <p key={line} className="text-muted">
+                      {line}
+                    </p>
+                  ))}
                   <p className="text-muted">Attended: {attendedNames(game)}</p>
                   <p className="font-extrabold text-jade">{seatLine(game)}</p>
                 </button>
@@ -931,54 +973,45 @@ export function PlayApp() {
               <section className="card mt-4 grid gap-2 p-4">
                 <p className="text-lg font-bold text-jade-deep">{selectedGame.title}</p>
                 <p className="text-muted">{selectedGame.gameDate}</p>
+                {nightRecapLines(selectedGame).map((line) => (
+                  <p key={line}>{line}</p>
+                ))}
                 <p>Attended: {attendedNames(selectedGame)}</p>
                 <p>Going: {namesFor(selectedGame.invites, "going")}</p>
                 <p>Maybe: {namesFor(selectedGame.invites, "maybe")}</p>
                 <p>Waiting room: {namesFor(selectedGame.invites, "waitlist")}</p>
                 <p>Can&apos;t: {namesFor(selectedGame.invites, "cant")}</p>
                 <p>Invited: {namesFor(selectedGame.invites, "invited")}</p>
-                {selectedGame.playerStats.length ? (
-                  <div className="mt-2 grid gap-1">
-                    {selectedGame.playerStats.map((entry) => (
-                      <p key={entry.userId} className="text-muted">
-                        {entry.displayName}: {entry.gamesPlayed} played, {entry.wins} wins, {entry.losses} losses,{" "}
-                        {entry.ties} ties
-                      </p>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-muted">No personal stats logged yet.</p>
-                )}
                 {selectedGame.createdBy === user.id && !selectedGame.result ? (
                   <form
                     className="mt-2 grid gap-2"
                     onSubmit={async (event) => {
                       event.preventDefault();
-                      const winner =
-                        selectedGame.invites.find((invite) => invite.userId === winnerId) ?? {
-                          userId: user.id,
-                          displayName: user.displayName,
-                        };
+                      if (!winnerIds.length) {
+                        setError("Pick at least one winner.");
+                        return;
+                      }
                       await browserApi.saveResult(token, selectedGame.id, {
                         winnerKind: "individual",
-                        winners: [{ friendId: winner.userId, name: winner.displayName }],
+                        winners: selectedWinners(selectedGame),
                         notes: "Logged from the test app.",
                       });
                       await refresh();
                     }}
                   >
-                    <label className="field">
-                      <span>Winner</span>
-                      <select value={winnerId} onChange={(event) => setWinnerId(event.target.value)}>
-                        {selectedGame.invites.map((invite) => (
-                          <option key={invite.userId} value={invite.userId}>
-                            {invite.displayName}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                    <p className="font-extrabold text-jade-deep">Winners</p>
+                    {winnerChoices(selectedGame).map((invite) => (
+                      <label key={invite.userId} className="flex min-h-11 items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={winnerIds.includes(invite.userId)}
+                          onChange={() => toggleWinner(invite.userId)}
+                        />
+                        {invite.displayName}
+                      </label>
+                    ))}
                     <button className="primary-btn" type="submit">
-                      Log winner
+                      Log winners
                     </button>
                   </form>
                 ) : null}
@@ -1142,7 +1175,7 @@ export function PlayApp() {
             <p className="text-lg font-bold text-jade-deep">{user.displayName}</p>
             <p className="text-muted">@{user.username}</p>
             <p className="mt-2 text-muted">{user.email ? `Email: ${user.email}` : "No email on this account yet."}</p>
-            {!emailConfigured ? (
+            {emailConfigured === false ? (
               <p className="mt-2 text-muted">
                 Live email sending is not set up yet. You can still save an email and notification choices.
               </p>

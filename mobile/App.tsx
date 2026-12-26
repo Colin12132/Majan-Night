@@ -61,6 +61,7 @@ export default function App() {
   const [notes, setNotes] = useState("");
   const [inviteIds, setInviteIds] = useState<string[]>([]);
   const [selectedGame, setSelectedGame] = useState<Game | null>(null);
+  const [winnerIds, setWinnerIds] = useState<string[]>([]);
   const [gamesPlayed, setGamesPlayed] = useState("0");
   const [wins, setWins] = useState("0");
   const [losses, setLosses] = useState("0");
@@ -282,12 +283,20 @@ export default function App() {
                 <Text style={styles.cardTitle}>{game.title}</Text>
                 <Text style={styles.muted}>{game.gameDate}</Text>
                 <Text>
-                  {game.result?.winnerKind === "team"
-                    ? `${game.result.teamName} won`
-                    : game.result
-                      ? `${game.result.winners.map((winner) => winner.name).join(" & ")} won`
-                      : "Night over"}
+                  {game.result?.winners.length
+                    ? `Winners: ${game.result.winners.map((winner) => winner.name).join(", ")}`
+                    : "Winners not logged yet"}
                 </Text>
+                <Text style={styles.muted}>
+                  {game.playerStats.length
+                    ? `${Math.max(...game.playerStats.map((entry) => entry.gamesPlayed))} games logged`
+                    : "No games logged yet"}
+                </Text>
+                {game.playerStats.map((entry) => (
+                  <Text key={entry.userId} style={styles.muted}>
+                    {entry.displayName}: {entry.gamesPlayed} played, {entry.wins}W {entry.losses}L {entry.ties}T
+                  </Text>
+                ))}
                 <Text style={styles.muted}>
                   Attended:{" "}
                   {game.invites
@@ -478,24 +487,50 @@ export default function App() {
               </View>
             ) : null}
             {selectedGame.createdBy === user.id ? (
-              <Pressable
-                style={styles.primary}
-                onPress={async () => {
-                  const winner = selectedGame.invites.find((invite) => invite.status === "going") ?? {
-                    userId: user.id,
-                    displayName: user.displayName,
-                  };
-                  const updated = await api.saveResult(token, selectedGame.id, {
-                    winnerKind: "individual",
-                    winners: [{ friendId: winner.userId, name: winner.displayName }],
-                    notes: "Logged from the app.",
-                  });
-                  setSelectedGame(updated);
-                  await refresh();
-                }}
-              >
-                <Text style={styles.primaryText}>Log first going player as winner</Text>
-              </Pressable>
+              <View>
+                <Text style={styles.cardTitle}>Winners</Text>
+                {selectedGame.invites
+                  .filter((invite) => invite.status === "going" || invite.status === "invited")
+                  .map((invite) => (
+                    <Pressable
+                      key={invite.userId}
+                      style={styles.smallBtn}
+                      onPress={() =>
+                        setWinnerIds((current) =>
+                          current.includes(invite.userId)
+                            ? current.filter((id) => id !== invite.userId)
+                            : [...current, invite.userId],
+                        )
+                      }
+                    >
+                      <Text style={styles.smallBtnText}>
+                        {winnerIds.includes(invite.userId) ? "✓ " : ""}
+                        {invite.displayName}
+                      </Text>
+                    </Pressable>
+                  ))}
+                <Pressable
+                  style={styles.primary}
+                  onPress={async () => {
+                    const winners = selectedGame.invites
+                      .filter((invite) => winnerIds.includes(invite.userId))
+                      .map((invite) => ({ friendId: invite.userId, name: invite.displayName }));
+                    if (!winners.length) {
+                      setError("Pick at least one winner.");
+                      return;
+                    }
+                    const updated = await api.saveResult(token, selectedGame.id, {
+                      winnerKind: "individual",
+                      winners,
+                      notes: "Logged from the app.",
+                    });
+                    setSelectedGame(updated);
+                    await refresh();
+                  }}
+                >
+                  <Text style={styles.primaryText}>Log winners</Text>
+                </Pressable>
+              </View>
             ) : null}
             <Pressable style={styles.secondary} onPress={() => setSelectedGame(null)}>
               <Text>Close</Text>
