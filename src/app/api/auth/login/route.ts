@@ -1,4 +1,4 @@
-import { createSession, findUserByUsername, isValidPassword, normalizeUsername, verifyPassword } from "@/lib/auth";
+import { createSession, findUserByUsername, isValidPassword, mapUser, normalizeUsername, verifyPassword } from "@/lib/auth";
 import { fail, json, options, readJson } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
@@ -21,7 +21,7 @@ export async function POST(request: Request) {
     const token = await createSession(user.id);
     return json({
       token,
-      user: { id: user.id, username: user.username, displayName: user.display_name, accent: user.accent },
+      user: mapUser(user),
     });
   } catch (error) {
     console.error("login", error);

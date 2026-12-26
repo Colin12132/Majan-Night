@@ -49,6 +49,7 @@ export default function App() {
   const [username, setUsername] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
+  const [email, setEmail] = useState("");
   const [friendQuery, setFriendQuery] = useState("");
   const [searchHits, setSearchHits] = useState<User[]>([]);
   const [creating, setCreating] = useState(false);
@@ -103,7 +104,7 @@ export default function App() {
     try {
       const result =
         authMode === "register"
-          ? await api.register(username, displayName, password)
+          ? await api.register(username, displayName, password, email)
           : await api.login(username, password);
       await saveToken(result.token);
       setToken(result.token);
@@ -150,7 +151,10 @@ export default function App() {
           </View>
           <TextInput style={styles.input} autoCapitalize="none" placeholder="Username" value={username} onChangeText={setUsername} />
           {authMode === "register" ? (
-            <TextInput style={styles.input} placeholder="Name friends will see" value={displayName} onChangeText={setDisplayName} />
+            <>
+              <TextInput style={styles.input} placeholder="Name friends will see" value={displayName} onChangeText={setDisplayName} />
+              <TextInput style={styles.input} autoCapitalize="none" placeholder="Email" value={email} onChangeText={setEmail} />
+            </>
           ) : null}
           <TextInput style={styles.input} placeholder="Password" secureTextEntry value={password} onChangeText={setPassword} />
           {error ? <Text style={styles.error}>{error}</Text> : null}

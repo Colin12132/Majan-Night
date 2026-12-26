@@ -6,7 +6,9 @@ The Expo app lives in `mobile/`. The Next.js server in the repo root is the back
 
 ## What the app does
 
-- Create an account with a username and password
+- Create an account with a username, email, and password
+- Recover a forgotten username or password by email when Resend is configured
+- Choose email alerts, including a master off switch, for open seats, invites, and friend requests
 - Send and accept friend requests
 - Host a game night and invite friends
 - RSVP as Going, Maybe, or Can't
@@ -45,3 +47,5 @@ App Store and Play Store builds need Apple and Google developer accounts, signin
 ## Storage
 
 Local development uses PGlite when `DATABASE_URL` is unset. A hosted backend should use Postgres. Schema changes go in `migrations/`.
+
+Email delivery uses Resend. Set `RESEND_API_KEY` and `EMAIL_FROM` when you want live mail. If those are unset, accounts, RSVPs, and recovery screens still work, and the app says email sending is not set up yet.

@@ -12,7 +12,7 @@ import {
 } from "@/lib/browser-api";
 
 type Tab = "games" | "history" | "friends" | "account";
-type AuthMode = "login" | "register";
+type AuthMode = "login" | "register" | "forgot-username" | "forgot-password" | "reset";
 
 const TOKEN_KEY = "majan-night-token";
 const EMPTY_STATS: PersonalStats = {
@@ -99,6 +99,14 @@ export function PlayApp() {
   const [username, setUsername] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
+  const [email, setEmail] = useState("");
+  const [recoveryAccount, setRecoveryAccount] = useState("");
+  const [resetToken, setResetToken] = useState("");
+  const [notice, setNotice] = useState("");
+  const [emailConfigured, setEmailConfigured] = useState(true);
+  const [accountEmail, setAccountEmail] = useState("");
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [nextPassword, setNextPassword] = useState("");
   const [friendQuery, setFriendQuery] = useState("");
   const [searchHits, setSearchHits] = useState<User[]>([]);
   const [creating, setCreating] = useState(false);
@@ -139,6 +147,8 @@ export function PlayApp() {
     setRequests(friendData.requests);
     setStats(statsData.stats);
     setAlerts(alertData.notifications);
+    const status = await browserApi.emailStatus().catch(() => null);
+    if (status) setEmailConfigured(status.emailConfigured);
     setSelectedGame((current) =>
       current ? (gameData.games.find((game) => game.id === current.id) ?? current) : null,
     );
@@ -152,6 +162,7 @@ export function PlayApp() {
         const me = await browserApi.me(stored);
         setToken(stored);
         setUser(me.user);
+        setAccountEmail(me.user.email ?? "");
         await refresh(stored);
       } catch {
         localStorage.removeItem(TOKEN_KEY);
@@ -159,6 +170,15 @@ export function PlayApp() {
         setBooting(false);
       }
     })();
+    const reset = new URLSearchParams(window.location.search).get("reset");
+    if (reset) {
+      setResetToken(reset);
+      setAuthMode("reset");
+    }
+    browserApi
+      .emailStatus()
+      .then((status) => setEmailConfigured(status.emailConfigured))
+      .catch(() => undefined);
     // Load the saved session once on first paint.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -184,13 +204,35 @@ export function PlayApp() {
     event.preventDefault();
     setError("");
     try {
+      if (authMode === "forgot-username") {
+        const result = await browserApi.forgotUsername(email);
+        setNotice(result.message);
+        setEmailConfigured(result.emailConfigured);
+        return;
+      }
+      if (authMode === "forgot-password") {
+        const result = await browserApi.forgotPassword(recoveryAccount);
+        setNotice(result.message);
+        setEmailConfigured(result.emailConfigured);
+        setAuthMode("reset");
+        return;
+      }
+      if (authMode === "reset") {
+        const result = await browserApi.resetPassword(resetToken, password);
+        setNotice(result.message);
+        setAuthMode("login");
+        setPassword("");
+        setResetToken("");
+        return;
+      }
       const result =
         authMode === "register"
-          ? await browserApi.register(username, displayName, password)
+          ? await browserApi.register(username, displayName, password, email)
           : await browserApi.login(username, password);
       localStorage.setItem(TOKEN_KEY, result.token);
       setToken(result.token);
       setUser(result.user);
+      setAccountEmail(result.user.email ?? "");
       setPassword("");
       await refresh(result.token);
     } catch (err) {
@@ -213,6 +255,10 @@ export function PlayApp() {
     setUsername("");
     setDisplayName("");
     setPassword("");
+    setEmail("");
+    setAccountEmail("");
+    setCurrentPassword("");
+    setNextPassword("");
     setFriendQuery("");
     setSearchHits([]);
     setError("");
@@ -239,42 +285,164 @@ export function PlayApp() {
         <p className="text-sm font-extrabold tracking-[0.16em] text-gold-deep uppercase">Your table, your friends</p>
         <h1 className="font-[family-name:var(--font-fraunces)] text-4xl text-jade-deep">Majan Night</h1>
         <p className="mt-3 text-muted">Create an account, add friends, and invite them to the games you host.</p>
-        <div className="mt-5 grid grid-cols-2 gap-2 rounded-2xl bg-[#efe6d4] p-1">
-          <button
-            type="button"
-            className={`min-h-11 rounded-xl font-extrabold ${authMode === "login" ? "bg-white" : ""}`}
-            onClick={() => setAuthMode("login")}
-          >
-            Sign in
-          </button>
-          <button
-            type="button"
-            className={`min-h-11 rounded-xl font-extrabold ${authMode === "register" ? "bg-white" : ""}`}
-            onClick={() => setAuthMode("register")}
-          >
-            Create account
-          </button>
-        </div>
+        {authMode === "login" || authMode === "register" ? (
+          <div className="mt-5 grid grid-cols-2 gap-2 rounded-2xl bg-[#efe6d4] p-1">
+            <button
+              type="button"
+              className={`min-h-11 rounded-xl font-extrabold ${authMode === "login" ? "bg-white" : ""}`}
+              onClick={() => {
+                setAuthMode("login");
+                setError("");
+                setNotice("");
+                setEmail("");
+                setRecoveryAccount("");
+              }}
+            >
+              Sign in
+            </button>
+            <button
+              type="button"
+              className={`min-h-11 rounded-xl font-extrabold ${authMode === "register" ? "bg-white" : ""}`}
+              onClick={() => {
+                setAuthMode("register");
+                setError("");
+                setNotice("");
+                setEmail("");
+                setRecoveryAccount("");
+              }}
+            >
+              Create account
+            </button>
+          </div>
+        ) : (
+          <p className="mt-5 text-lg font-bold text-jade-deep">
+            {authMode === "forgot-username"
+              ? "Forgot username"
+              : authMode === "forgot-password"
+                ? "Forgot password"
+                : "Reset password"}
+          </p>
+        )}
+        {!emailConfigured ? (
+          <p className="mt-3 text-muted">
+            Live email sending is not set up yet. Sign-up and account settings still work. Recovery emails will start
+            after a Resend key is added.
+          </p>
+        ) : null}
         <form className="mt-4 grid gap-3" onSubmit={submitAuth}>
-          <label className="field">
-            <span>Username</span>
-            <input autoCapitalize="none" value={username} onChange={(event) => setUsername(event.target.value)} />
-          </label>
-          {authMode === "register" ? (
+          {authMode === "login" || authMode === "register" ? (
             <label className="field">
-              <span>Name friends will see</span>
-              <input value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
+              <span>Username</span>
+              <input autoCapitalize="none" value={username} onChange={(event) => setUsername(event.target.value)} />
             </label>
           ) : null}
-          <label className="field">
-            <span>Password</span>
-            <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} />
-          </label>
+          {authMode === "register" ? (
+            <>
+              <label className="field">
+                <span>Name friends will see</span>
+                <input value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
+              </label>
+              <label className="field">
+                <span>Email</span>
+                <input
+                  autoCapitalize="none"
+                  type="email"
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                />
+              </label>
+            </>
+          ) : null}
+          {authMode === "forgot-username" ? (
+            <label className="field">
+              <span>Email</span>
+              <input autoCapitalize="none" type="email" value={email} onChange={(event) => setEmail(event.target.value)} />
+            </label>
+          ) : null}
+          {authMode === "forgot-password" ? (
+            <label className="field">
+              <span>Email or username</span>
+              <input
+                autoCapitalize="none"
+                value={recoveryAccount}
+                onChange={(event) => setRecoveryAccount(event.target.value)}
+              />
+            </label>
+          ) : null}
+          {authMode === "reset" ? (
+            <label className="field">
+              <span>Reset code</span>
+              <input
+                autoCapitalize="none"
+                value={resetToken}
+                onChange={(event) => setResetToken(event.target.value)}
+              />
+            </label>
+          ) : null}
+          {authMode === "login" || authMode === "register" || authMode === "reset" ? (
+            <label className="field">
+              <span>{authMode === "reset" ? "New password" : "Password"}</span>
+              <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} />
+            </label>
+          ) : null}
           {error ? <p className="font-extrabold text-[#8a4b3a]">{error}</p> : null}
+          {notice ? <p className="font-extrabold text-jade-deep">{notice}</p> : null}
           <button className="primary-btn" type="submit">
-            {authMode === "register" ? "Create account" : "Sign in"}
+            {authMode === "register"
+              ? "Create account"
+              : authMode === "forgot-username"
+                ? "Email my username"
+                : authMode === "forgot-password"
+                  ? "Send reset code"
+                  : authMode === "reset"
+                    ? "Save new password"
+                    : "Sign in"}
           </button>
         </form>
+        {authMode === "login" ? (
+          <div className="mt-3 grid gap-2">
+            <button
+              className="ghost-btn"
+              type="button"
+              onClick={() => {
+                setAuthMode("forgot-username");
+                setError("");
+                setNotice("");
+                setEmail("");
+              }}
+            >
+              Forgot username?
+            </button>
+            <button
+              className="ghost-btn"
+              type="button"
+              onClick={() => {
+                setAuthMode("forgot-password");
+                setError("");
+                setNotice("");
+                setRecoveryAccount("");
+              }}
+            >
+              Forgot password?
+            </button>
+          </div>
+        ) : null}
+        {authMode !== "login" && authMode !== "register" ? (
+          <button
+            className="ghost-btn mt-3"
+            type="button"
+            onClick={() => {
+              setAuthMode("login");
+              setError("");
+              setNotice("");
+              setEmail("");
+              setRecoveryAccount("");
+              setResetToken("");
+            }}
+          >
+            Back to sign in
+          </button>
+        ) : null}
       </main>
     );
   }
@@ -973,6 +1141,158 @@ export function PlayApp() {
           <section className="card mt-5 p-4">
             <p className="text-lg font-bold text-jade-deep">{user.displayName}</p>
             <p className="text-muted">@{user.username}</p>
+            <p className="mt-2 text-muted">{user.email ? `Email: ${user.email}` : "No email on this account yet."}</p>
+            {!emailConfigured ? (
+              <p className="mt-2 text-muted">
+                Live email sending is not set up yet. You can still save an email and notification choices.
+              </p>
+            ) : null}
+            <form
+              className="mt-4 grid gap-3"
+              onSubmit={async (event) => {
+                event.preventDefault();
+                setError("");
+                setNotice("");
+                try {
+                  const result = await browserApi.saveEmail(token, accountEmail);
+                  setUser(result.user);
+                  setAccountEmail(result.user.email ?? "");
+                  setNotice("Email saved.");
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : "Could not save that email.");
+                }
+              }}
+            >
+              <label className="field">
+                <span>{user.email ? "Update email" : "Add email"}</span>
+                <input
+                  autoCapitalize="none"
+                  type="email"
+                  value={accountEmail}
+                  onChange={(event) => setAccountEmail(event.target.value)}
+                />
+              </label>
+              <button className="soft-btn" type="submit">
+                Save email
+              </button>
+            </form>
+            <form
+              className="mt-4 grid gap-3"
+              onSubmit={async (event) => {
+                event.preventDefault();
+                setError("");
+                setNotice("");
+                try {
+                  await browserApi.changePassword(token, currentPassword, nextPassword);
+                  setCurrentPassword("");
+                  setNextPassword("");
+                  setNotice("Password updated.");
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : "Could not change that password.");
+                }
+              }}
+            >
+              <label className="field">
+                <span>Current password</span>
+                <input
+                  type="password"
+                  value={currentPassword}
+                  onChange={(event) => setCurrentPassword(event.target.value)}
+                />
+              </label>
+              <label className="field">
+                <span>New password</span>
+                <input type="password" value={nextPassword} onChange={(event) => setNextPassword(event.target.value)} />
+              </label>
+              <button className="soft-btn" type="submit">
+                Change password
+              </button>
+            </form>
+            <div className="mt-4 grid gap-2">
+              <p className="font-extrabold text-jade-deep">Email notifications</p>
+              <label className="flex min-h-11 items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={user.emailNotificationsEnabled !== false}
+                  onChange={async (event) => {
+                    try {
+                      const result = await browserApi.saveEmailPreferences(token, {
+                        emailNotificationsEnabled: event.target.checked,
+                      });
+                      setUser(result.user);
+                      setEmailConfigured(result.emailConfigured);
+                      setNotice(event.target.checked ? "Email notifications on." : "None at all. Recovery emails still work if you ask.");
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : "Could not save email settings.");
+                    }
+                  }}
+                />
+                {user.emailNotificationsEnabled === false ? "None at all" : "Email notifications on"}
+              </label>
+              <p className="text-muted">
+                Turn this off for no notification emails. Forgot username and forgot password emails still send when you
+                ask for them.
+              </p>
+              <label className="flex min-h-11 items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={user.emailWaitlistAlerts !== false}
+                  disabled={user.emailNotificationsEnabled === false}
+                  onChange={async (event) => {
+                    try {
+                      const result = await browserApi.saveEmailPreferences(token, {
+                        emailWaitlistAlerts: event.target.checked,
+                      });
+                      setUser(result.user);
+                      setEmailConfigured(result.emailConfigured);
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : "Could not save email settings.");
+                    }
+                  }}
+                />
+                Waiting room open-spot alerts
+              </label>
+              <label className="flex min-h-11 items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={user.emailInviteUpdates !== false}
+                  disabled={user.emailNotificationsEnabled === false}
+                  onChange={async (event) => {
+                    try {
+                      const result = await browserApi.saveEmailPreferences(token, {
+                        emailInviteUpdates: event.target.checked,
+                      });
+                      setUser(result.user);
+                      setEmailConfigured(result.emailConfigured);
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : "Could not save email settings.");
+                    }
+                  }}
+                />
+                Game invites and invite requests
+              </label>
+              <label className="flex min-h-11 items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={user.emailFriendRequests !== false}
+                  disabled={user.emailNotificationsEnabled === false}
+                  onChange={async (event) => {
+                    try {
+                      const result = await browserApi.saveEmailPreferences(token, {
+                        emailFriendRequests: event.target.checked,
+                      });
+                      setUser(result.user);
+                      setEmailConfigured(result.emailConfigured);
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : "Could not save email settings.");
+                    }
+                  }}
+                />
+                Friend requests
+              </label>
+            </div>
+            {error ? <p className="mt-3 font-extrabold text-[#8a4b3a]">{error}</p> : null}
+            {notice ? <p className="mt-3 font-extrabold text-jade-deep">{notice}</p> : null}
             <p className="mt-3 text-muted">
               Only you and the friends you invite can see a game you host. Sign out and create a second account on this
               phone to test invites and RSVPs.

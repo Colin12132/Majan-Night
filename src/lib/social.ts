@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { AuthUser } from "./auth";
 import { sql } from "./db";
+import { notifyUserEmail } from "./email";
 import type {
   GameInput,
   GameResult,
@@ -212,6 +213,12 @@ export async function requestFriend(userId: string, username: string): Promise<v
   if (existing[0]?.status === "pending") {
     if (existing[0].addressee_id === userId) {
       await sql("update friendships set status = 'accepted' where id = $1", [existing[0].id]);
+      await notifyUserEmail(
+        existing[0].requester_id,
+        "friend",
+        "Friend request accepted",
+        "Your Majan Night friend request was accepted. Open the app to see your friends.",
+      );
       return;
     }
     throw new Error("Friend request already sent.");
@@ -221,14 +228,26 @@ export async function requestFriend(userId: string, username: string): Promise<v
     userId,
     target[0].id,
   ]);
+  await notifyUserEmail(
+    target[0].id,
+    "friend",
+    "New Majan Night friend request",
+    "Someone sent you a friend request. Open Majan Night to accept or decline.",
+  );
 }
 
 export async function acceptFriend(userId: string, friendshipId: string): Promise<void> {
-  const updated = await sql<{ id: string }>(
-    "update friendships set status = 'accepted' where id = $1 and addressee_id = $2 and status = 'pending' returning id",
+  const updated = await sql<{ id: string; requester_id: string }>(
+    "update friendships set status = 'accepted' where id = $1 and addressee_id = $2 and status = 'pending' returning id, requester_id",
     [friendshipId, userId],
   );
   if (!updated[0]) throw new Error("That friend request is gone.");
+  await notifyUserEmail(
+    updated[0].requester_id,
+    "friend",
+    "Friend request accepted",
+    "Your Majan Night friend request was accepted. Open the app to see your friends.",
+  );
 }
 
 export async function declineFriend(userId: string, friendshipId: string): Promise<void> {
@@ -477,6 +496,8 @@ export async function inviteFriends(userId: string, gameId: string, inviteUserId
        on conflict (game_id, user_id) do nothing`,
       [gameId, inviteId],
     );
+    const title = (await sql<{ title: string }>("select title from games where id = $1", [gameId]))[0]?.title ?? "a game night";
+    await notifyUserEmail(inviteId, "invite", "Majan Night invite", `You were invited to ${title}. Open Majan Night to RSVP.`);
   }
   return getMyGame(userId, gameId);
 }
@@ -622,6 +643,7 @@ async function notifyWaitlistSeatOpened(gameId: string, title: string, maxPlayer
        values ($1, $2, $3, $4)`,
       [randomUUID(), row.user_id, gameId, message],
     );
+    await notifyUserEmail(row.user_id, "waitlist", "A Majan Night seat opened", message);
   }
 }
 
@@ -668,6 +690,12 @@ export async function requestGameInvite(userId: string, gameId: string): Promise
      on conflict (game_id, user_id) do update set status = 'pending', updated_at = now()`,
     [gameId, userId],
   );
+  await notifyUserEmail(
+    game.createdBy,
+    "invite",
+    "Majan Night invite request",
+    `Someone asked to join ${game.title}. Open Majan Night to approve or decline.`,
+  );
   const updated = await getMyGame(userId, gameId);
   if (!updated) return { error: "Could not send that invite request.", status: 500 };
   return updated;
@@ -702,6 +730,15 @@ export async function respondGameInviteRequest(
       [gameId, requesterId],
     );
   }
+  const title = (await sql<{ title: string }>("select title from games where id = $1", [gameId]))[0]?.title ?? "a game night";
+  await notifyUserEmail(
+    requesterId,
+    "invite",
+    action === "approve" ? "Invite request approved" : "Invite request declined",
+    action === "approve"
+      ? `Your request to join ${title} was approved. Open Majan Night to RSVP.`
+      : `Your request to join ${title} was declined.`,
+  );
   const updated = await getMyGame(hostId, gameId);
   if (!updated) return { error: "Could not update that invite request.", status: 500 };
   return updated;

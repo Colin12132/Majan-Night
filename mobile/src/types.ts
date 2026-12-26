@@ -3,6 +3,7 @@ export type User = {
   username: string;
   displayName: string;
   accent: string;
+  email?: string | null;
 };
 
 export type FriendRequest = {

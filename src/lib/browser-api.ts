@@ -3,6 +3,11 @@ export type User = {
   username: string;
   displayName: string;
   accent: string;
+  email?: string | null;
+  emailNotificationsEnabled?: boolean;
+  emailWaitlistAlerts?: boolean;
+  emailInviteUpdates?: boolean;
+  emailFriendRequests?: boolean;
 };
 
 export type FriendRequest = {
@@ -86,10 +91,10 @@ async function request<T>(path: string, token: string | null, init?: RequestInit
 }
 
 export const browserApi = {
-  register: (username: string, displayName: string, password: string) =>
+  register: (username: string, displayName: string, password: string, email: string) =>
     request<{ token: string; user: User }>("/api/auth/register", null, {
       method: "POST",
-      body: JSON.stringify({ username, displayName, password }),
+      body: JSON.stringify({ username, displayName, password, email }),
     }),
   login: (username: string, password: string) =>
     request<{ token: string; user: User }>("/api/auth/login", null, {
@@ -98,6 +103,44 @@ export const browserApi = {
     }),
   me: (token: string) => request<{ user: User }>("/api/auth/me", token),
   logout: (token: string) => request<{ ok: boolean }>("/api/auth/logout", token, { method: "POST" }),
+  emailStatus: () => request<{ emailConfigured: boolean }>("/api/auth/email-status", null),
+  forgotUsername: (email: string) =>
+    request<{ ok: boolean; message: string; emailConfigured: boolean }>("/api/auth/forgot-username", null, {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    }),
+  forgotPassword: (account: string) =>
+    request<{ ok: boolean; message: string; emailConfigured: boolean }>("/api/auth/forgot-password", null, {
+      method: "POST",
+      body: JSON.stringify({ account }),
+    }),
+  resetPassword: (token: string, password: string) =>
+    request<{ ok: boolean; message: string }>("/api/auth/reset-password", null, {
+      method: "POST",
+      body: JSON.stringify({ token, password }),
+    }),
+  saveEmail: (token: string, email: string) =>
+    request<{ user: User }>("/api/me/email", token, { method: "POST", body: JSON.stringify({ email }) }),
+  changePassword: (token: string, currentPassword: string, password: string) =>
+    request<{ ok: boolean }>("/api/me/password", token, {
+      method: "POST",
+      body: JSON.stringify({ currentPassword, password }),
+    }),
+  emailPreferences: (token: string) =>
+    request<{ user: User; emailConfigured: boolean }>("/api/me/email-preferences", token),
+  saveEmailPreferences: (
+    token: string,
+    prefs: {
+      emailNotificationsEnabled?: boolean;
+      emailWaitlistAlerts?: boolean;
+      emailInviteUpdates?: boolean;
+      emailFriendRequests?: boolean;
+    },
+  ) =>
+    request<{ user: User; emailConfigured: boolean }>("/api/me/email-preferences", token, {
+      method: "POST",
+      body: JSON.stringify(prefs),
+    }),
   games: (token: string) => request<{ games: Game[] }>("/api/me/games", token),
   stats: (token: string) => request<{ stats: PersonalStats }>("/api/me/stats", token),
   notifications: (token: string) => request<{ notifications: AppNotification[] }>("/api/me/notifications", token),
