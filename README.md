@@ -24,7 +24,11 @@ npm install
 env -u DATABASE_URL npm run dev
 ```
 
-Start the mobile app:
+Open `http://127.0.0.1:3000` in a browser. On an Android phone, use the hosted test link or open the same site from a computer on your network.
+
+To try friends and invites on one phone, create one account, sign out, then create a second account.
+
+Start the Expo app:
 
 ```bash
 cd mobile
