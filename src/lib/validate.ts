@@ -57,7 +57,7 @@ export function parseRsvpStatus(body: unknown): RsvpStatus | { error: string } {
 
 function parseWinners(value: unknown): Winner[] | string {
   if (!Array.isArray(value) || value.length === 0) return "Please pick at least one winner.";
-  if (value.length > 8) return "That's more winners than we can record.";
+  if (value.length > 16) return "That's more winners than we can record.";
   const winners: Winner[] = [];
   for (const item of value) {
     if (!item || typeof item !== "object") return "Winner details look incomplete.";
