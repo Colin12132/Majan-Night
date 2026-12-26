@@ -31,6 +31,7 @@ export type PlayerNightStats = {
   wins: number;
   losses: number;
   ties: number;
+  enteredByHost?: boolean;
 };
 
 export type PersonalStats = {
@@ -165,6 +166,34 @@ export const browserApi = {
     }),
   saveStats: (token: string, gameId: string, body: Record<string, unknown>) =>
     request<Game>(`/api/me/games/${gameId}/stats`, token, { method: "POST", body: JSON.stringify(body) }),
+  vapidKey: () => request<{ publicKey: string }>("/api/push/vapid", null),
+  subscribePush: (token: string, subscription: Record<string, unknown>) =>
+    request<{ ok: boolean }>("/api/me/push/subscribe", token, { method: "POST", body: JSON.stringify(subscription) }),
+  unsubscribePush: (token: string, endpoint: string) =>
+    request<{ ok: boolean }>("/api/me/push/unsubscribe", token, { method: "POST", body: JSON.stringify({ endpoint }) }),
+  testPush: (token: string) => request<{ ok: boolean; sent: number }>("/api/me/push/test", token, { method: "POST" }),
+  pushPreferences: (token: string) =>
+    request<{
+      pushNotificationsEnabled: boolean;
+      pushWaitlistAlerts: boolean;
+      pushInviteUpdates: boolean;
+      pushFriendRequests: boolean;
+    }>("/api/me/push-preferences", token),
+  savePushPreferences: (
+    token: string,
+    prefs: {
+      pushNotificationsEnabled?: boolean;
+      pushWaitlistAlerts?: boolean;
+      pushInviteUpdates?: boolean;
+      pushFriendRequests?: boolean;
+    },
+  ) =>
+    request<{
+      pushNotificationsEnabled: boolean;
+      pushWaitlistAlerts: boolean;
+      pushInviteUpdates: boolean;
+      pushFriendRequests: boolean;
+    }>("/api/me/push-preferences", token, { method: "POST", body: JSON.stringify(prefs) }),
   friends: (token: string) => request<{ friends: User[]; requests: FriendRequest[] }>("/api/me/friends", token),
   requestFriend: (token: string, username: string) =>
     request<{ ok: boolean }>("/api/me/friends/request", token, { method: "POST", body: JSON.stringify({ username }) }),

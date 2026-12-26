@@ -95,6 +95,7 @@ export type PlayerNightStats = {
   wins: number;
   losses: number;
   ties: number;
+  enteredByHost: boolean;
 };
 
 export type PlayerStatsInput = {

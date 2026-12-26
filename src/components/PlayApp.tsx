@@ -73,7 +73,11 @@ function nightRecapLines(game: Game): string[] {
   const gamesLogged = nightGamesLogged(game);
   const lines = [winnerLine(game), gamesLogged === null ? "No games logged yet" : `${gamesLogged} game${gamesLogged === 1 ? "" : "s"} logged`];
   for (const entry of game.playerStats) {
-    lines.push(`${entry.displayName}: ${entry.gamesPlayed} played, ${entry.wins}W ${entry.losses}L ${entry.ties}T`);
+    lines.push(
+      `${entry.displayName}: ${entry.gamesPlayed} played, ${entry.wins}W ${entry.losses}L ${entry.ties}T${
+        entry.enteredByHost ? " · Recorded by host" : ""
+      }`,
+    );
   }
   return lines;
 }
@@ -164,6 +168,15 @@ export function PlayApp() {
   const [editVisibility, setEditVisibility] = useState<"public" | "open" | "invite">("public");
   const [editSeatChoice, setEditSeatChoice] = useState<"4" | "8" | "12" | "none" | "custom">("4");
   const [editCustomSeats, setEditCustomSeats] = useState("4");
+  const [statsUserId, setStatsUserId] = useState("");
+  const [pushStatus, setPushStatus] = useState("Not enabled");
+  const [pushHint, setPushHint] = useState("");
+  const [pushPrefs, setPushPrefs] = useState({
+    pushNotificationsEnabled: true,
+    pushWaitlistAlerts: true,
+    pushInviteUpdates: true,
+    pushFriendRequests: true,
+  });
 
   function selectedWinners(game: Game) {
     const choices = winnerChoices(game).filter((invite) => winnerIds.includes(invite.userId));
@@ -212,6 +225,18 @@ export function PlayApp() {
         setUser(me.user);
         setAccountEmail(me.user.email ?? "");
         await refresh(stored);
+        const prefs = await browserApi.pushPreferences(stored).catch(() => null);
+        if (prefs) setPushPrefs(prefs);
+        const gameId = new URLSearchParams(window.location.search).get("game");
+        if (gameId) {
+          const gameData = await browserApi.games(stored);
+          const game = gameData.games.find((item) => item.id === gameId);
+          if (game) {
+            openGame(game);
+            setTab(game.endedAt || game.result ? "history" : "games");
+          }
+        }
+        if (new URLSearchParams(window.location.search).get("tab") === "friends") setTab("friends");
       } catch {
         localStorage.removeItem(TOKEN_KEY);
       } finally {
@@ -227,6 +252,20 @@ export function PlayApp() {
       .emailStatus()
       .then((status) => setEmailConfigured(status.emailConfigured))
       .catch(() => undefined);
+    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
+    const standalone = window.matchMedia("(display-mode: standalone)").matches || Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
+    if (ios && !standalone) {
+      setPushHint("On iPhone, tap Share, then Add to Home Screen, then open Majan Night from the Home Screen to enable push.");
+    }
+    if ("Notification" in window && Notification.permission === "denied") setPushStatus("Blocked");
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.ready
+        .then((registration) => registration.pushManager.getSubscription())
+        .then((subscription) => {
+          if (subscription) setPushStatus("Enabled");
+        })
+        .catch(() => undefined);
+    }
     // Load the saved session once on first paint.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -342,6 +381,15 @@ export function PlayApp() {
           .map((invite) => invite.userId),
     );
     fillStatsForm(game);
+    const firstGoing = game.invites.find((invite) => invite.status === "going")?.userId ?? game.createdBy;
+    setStatsUserId(game.createdBy === user?.id ? firstGoing : "");
+    if (game.createdBy === user?.id) {
+      const entry = game.playerStats.find((item) => item.userId === firstGoing);
+      setGamesPlayed(String(entry?.gamesPlayed ?? 0));
+      setWins(String(entry?.wins ?? 0));
+      setLosses(String(entry?.losses ?? 0));
+      setTies(String(entry?.ties ?? 0));
+    }
   }
 
   if (booting) {
@@ -1109,7 +1157,10 @@ export function PlayApp() {
                     </button>
                   </form>
                 ) : null}
-                {canLogStats ? (
+                {selectedGame.myStats?.enteredByHost && selectedGame.createdBy !== user.id ? (
+                  <p className="font-extrabold text-jade-deep">Recorded by host</p>
+                ) : null}
+                {canLogStats && (selectedGame.createdBy === user.id || !selectedGame.myStats?.enteredByHost) ? (
                   <form
                     className="mt-2 grid gap-2"
                     onSubmit={async (event) => {
@@ -1123,6 +1174,7 @@ export function PlayApp() {
                           wins: Number(wins),
                           losses: Number(losses),
                           ties: Number(ties),
+                          ...(selectedGame.createdBy === user.id && statsUserId ? { userId: statsUserId } : {}),
                         });
                         setSelectedGame(updated);
                         fillStatsForm(updated);
@@ -1132,7 +1184,34 @@ export function PlayApp() {
                       }
                     }}
                   >
-                    <p className="font-extrabold text-jade-deep">Your stats for this night</p>
+                    <p className="font-extrabold text-jade-deep">
+                      {selectedGame.createdBy === user.id ? "Stats for this night" : "Your stats for this night"}
+                    </p>
+                    {selectedGame.createdBy === user.id ? (
+                      <label className="field">
+                        <span>Player</span>
+                        <select
+                          value={statsUserId}
+                          onChange={(event) => {
+                            const nextId = event.target.value;
+                            setStatsUserId(nextId);
+                            const entry = selectedGame.playerStats.find((item) => item.userId === nextId);
+                            setGamesPlayed(String(entry?.gamesPlayed ?? 0));
+                            setWins(String(entry?.wins ?? 0));
+                            setLosses(String(entry?.losses ?? 0));
+                            setTies(String(entry?.ties ?? 0));
+                          }}
+                        >
+                          {selectedGame.invites
+                            .filter((invite) => invite.status === "going")
+                            .map((invite) => (
+                              <option key={invite.userId} value={invite.userId}>
+                                {invite.displayName}
+                              </option>
+                            ))}
+                        </select>
+                      </label>
+                    ) : null}
                     <label className="field">
                       <span>Games played</span>
                       <input inputMode="numeric" value={gamesPlayed} onChange={(event) => setGamesPlayed(event.target.value)} />
@@ -1150,8 +1229,33 @@ export function PlayApp() {
                       <input inputMode="numeric" value={ties} onChange={(event) => setTies(event.target.value)} />
                     </label>
                     <button className="primary-btn" type="submit">
-                      {selectedGame.myStats ? "Update my stats" : "Save my stats"}
+                      {selectedGame.createdBy === user.id ? "Save player stats" : selectedGame.myStats ? "Update my stats" : "Save my stats"}
                     </button>
+                    {selectedGame.createdBy === user.id && statsUserId ? (
+                      <button
+                        className="ghost-btn"
+                        type="button"
+                        onClick={async () => {
+                          setError("");
+                          try {
+                            const updated = await browserApi.saveStats(token, selectedGame.id, {
+                              userId: statsUserId,
+                              clear: true,
+                            });
+                            setSelectedGame(updated);
+                            setGamesPlayed("0");
+                            setWins("0");
+                            setLosses("0");
+                            setTies("0");
+                            await refresh();
+                          } catch (err) {
+                            setError(err instanceof Error ? err.message : "Could not clear those stats.");
+                          }
+                        }}
+                      >
+                        Clear player stats
+                      </button>
+                    ) : null}
                   </form>
                 ) : null}
                 <button className="ghost-btn" type="button" onClick={() => setSelectedGame(null)}>
@@ -1413,6 +1517,121 @@ export function PlayApp() {
                     } catch (err) {
                       setError(err instanceof Error ? err.message : "Could not save email settings.");
                     }
+                  }}
+                />
+                Friend requests
+              </label>
+            </div>
+            <div className="mt-4 grid gap-2">
+              <p className="font-extrabold text-jade-deep">Push notifications</p>
+              <p className="text-muted">This device: {pushStatus}</p>
+              {pushHint ? <p className="text-muted">{pushHint}</p> : null}
+              <button
+                className="soft-btn"
+                type="button"
+                onClick={async () => {
+                  setError("");
+                  setNotice("");
+                  try {
+                    if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
+                      setPushStatus("Not enabled");
+                      setError("This browser cannot receive push notifications.");
+                      return;
+                    }
+                    const registration = await navigator.serviceWorker.ready;
+                    const existing = await registration.pushManager.getSubscription();
+                    if (existing) {
+                      await browserApi.unsubscribePush(token, existing.endpoint);
+                      await existing.unsubscribe();
+                      setPushStatus("Not enabled");
+                      setNotice("Push turned off on this device.");
+                      return;
+                    }
+                    const permission = await Notification.requestPermission();
+                    if (permission !== "granted") {
+                      setPushStatus(permission === "denied" ? "Blocked" : "Not enabled");
+                      return;
+                    }
+                    const { publicKey } = await browserApi.vapidKey();
+                    const padding = "=".repeat((4 - (publicKey.length % 4)) % 4);
+                    const raw = atob((publicKey + padding).replace(/-/g, "+").replace(/_/g, "/"));
+                    const key = Uint8Array.from([...raw].map((char) => char.charCodeAt(0)));
+                    const subscription = await registration.pushManager.subscribe({
+                      userVisibleOnly: true,
+                      applicationServerKey: key,
+                    });
+                    await browserApi.subscribePush(token, subscription.toJSON() as Record<string, unknown>);
+                    setPushStatus("Enabled");
+                    setNotice("Push enabled on this device.");
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : "Could not update push on this device.");
+                  }
+                }}
+              >
+                {pushStatus === "Enabled" ? "Disable push on this device" : "Enable push on this device"}
+              </button>
+              {pushStatus === "Enabled" ? (
+                <button
+                  className="ghost-btn"
+                  type="button"
+                  onClick={async () => {
+                    setError("");
+                    try {
+                      await browserApi.testPush(token);
+                      setNotice("Test push sent.");
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : "Could not send a test push.");
+                    }
+                  }}
+                >
+                  Send test push
+                </button>
+              ) : null}
+              <label className="flex min-h-11 items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={pushPrefs.pushNotificationsEnabled}
+                  onChange={async (event) => {
+                    const prefs = await browserApi.savePushPreferences(token, {
+                      pushNotificationsEnabled: event.target.checked,
+                    });
+                    setPushPrefs(prefs);
+                  }}
+                />
+                {pushPrefs.pushNotificationsEnabled ? "Push notifications on" : "None at all"}
+              </label>
+              <label className="flex min-h-11 items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={pushPrefs.pushWaitlistAlerts}
+                  disabled={!pushPrefs.pushNotificationsEnabled}
+                  onChange={async (event) => {
+                    const prefs = await browserApi.savePushPreferences(token, { pushWaitlistAlerts: event.target.checked });
+                    setPushPrefs(prefs);
+                  }}
+                />
+                Waiting room open-spot alerts
+              </label>
+              <label className="flex min-h-11 items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={pushPrefs.pushInviteUpdates}
+                  disabled={!pushPrefs.pushNotificationsEnabled}
+                  onChange={async (event) => {
+                    const prefs = await browserApi.savePushPreferences(token, { pushInviteUpdates: event.target.checked });
+                    setPushPrefs(prefs);
+                  }}
+                />
+                Game invites and invite requests
+              </label>
+              <label className="flex min-h-11 items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={pushPrefs.pushFriendRequests}
+                  disabled={!pushPrefs.pushNotificationsEnabled}
+                  onChange={async (event) => {
+                    const prefs = await browserApi.savePushPreferences(token, { pushFriendRequests: event.target.checked });
+                    setPushPrefs(prefs);
                   }}
                 />
                 Friend requests
