@@ -1,0 +1,340 @@
+@import "tailwindcss";
+
+:root {
+  --ivory: #f6f0e4;
+  --paper: #fffaf1;
+  --ink: #24312b;
+  --muted: #5d6b64;
+  --jade: #1b4d3e;
+  --jade-deep: #12382d;
+  --jade-soft: #dce8e1;
+  --gold: #c4a35a;
+  --gold-deep: #8a6a2f;
+  --line: #e4d8c4;
+  --going: #1b4d3e;
+  --maybe: #8a6a2f;
+  --cant: #8a4b3a;
+  --shadow: 0 10px 30px rgba(36, 49, 43, 0.08);
+}
+
+@theme inline {
+  --color-ivory: var(--ivory);
+  --color-paper: var(--paper);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-jade: var(--jade);
+  --color-jade-deep: var(--jade-deep);
+  --color-jade-soft: var(--jade-soft);
+  --color-gold: var(--gold);
+  --color-gold-deep: var(--gold-deep);
+  --color-line: var(--line);
+  --font-sans: var(--font-nunito);
+  --font-display: var(--font-fraunces);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  background:
+    radial-gradient(circle at top, rgba(196, 163, 90, 0.16), transparent 32%),
+    linear-gradient(180deg, #f8f3e8 0%, var(--ivory) 40%, #efe6d4 100%);
+  color: var(--ink);
+  font-family: var(--font-nunito), "Segoe UI", sans-serif;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+.app-shell {
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: 1fr;
+}
+
+.app-main {
+  width: min(760px, 100%);
+  margin: 0 auto;
+  padding: 18px 16px calc(108px + env(safe-area-inset-bottom));
+}
+
+.bottom-nav {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  padding: 8px 10px calc(10px + env(safe-area-inset-bottom));
+  background: rgba(255, 250, 241, 0.94);
+  border-top: 1px solid var(--line);
+  backdrop-filter: blur(16px);
+  z-index: 30;
+}
+
+.nav-btn {
+  min-height: 56px;
+  border: 0;
+  border-radius: 16px;
+  background: transparent;
+  color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.nav-btn.active {
+  background: var(--jade-soft);
+  color: var(--jade-deep);
+}
+
+.card {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  box-shadow: var(--shadow);
+}
+
+.tile-date {
+  width: 62px;
+  min-height: 72px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, #fffdf8, #f3ead8);
+  border: 1px solid #e0d1b4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: var(--jade-deep);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8);
+}
+
+.primary-btn,
+.ghost-btn,
+.soft-btn,
+.danger-btn {
+  min-height: 48px;
+  border-radius: 16px;
+  padding: 0 16px;
+  font-weight: 800;
+  border: 0;
+}
+
+.primary-btn {
+  background: var(--jade);
+  color: white;
+}
+
+.primary-btn:disabled {
+  opacity: 0.55;
+}
+
+.ghost-btn {
+  background: transparent;
+  color: var(--jade-deep);
+  border: 1px solid var(--line);
+}
+
+.soft-btn {
+  background: var(--jade-soft);
+  color: var(--jade-deep);
+}
+
+.danger-btn {
+  background: #f4e4de;
+  color: var(--cant);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.field span {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--muted);
+}
+
+.field input,
+.field select,
+.field textarea {
+  min-height: 48px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: white;
+  padding: 10px 12px;
+  color: var(--ink);
+  font-size: 16px;
+}
+
+.field textarea {
+  min-height: 96px;
+  resize: vertical;
+}
+
+.sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(18, 32, 27, 0.42);
+  z-index: 40;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.sheet {
+  width: min(760px, 100%);
+  max-height: min(92dvh, 860px);
+  overflow: auto;
+  background: var(--paper);
+  border-radius: 24px 24px 0 0;
+  padding: 18px 16px calc(24px + env(safe-area-inset-bottom));
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: #f3ecde;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.rsvp-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.rsvp-btn {
+  min-height: 48px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: white;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.rsvp-btn.going.active {
+  background: var(--going);
+  color: white;
+  border-color: var(--going);
+}
+
+.rsvp-btn.maybe.active {
+  background: var(--maybe);
+  color: white;
+  border-color: var(--maybe);
+}
+
+.rsvp-btn.cant.active {
+  background: var(--cant);
+  color: white;
+  border-color: var(--cant);
+}
+
+.calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+}
+
+.cal-day {
+  min-height: 52px;
+  border-radius: 14px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink);
+  font-weight: 800;
+}
+
+.cal-day.has-game {
+  background: var(--jade-soft);
+  color: var(--jade-deep);
+}
+
+.cal-day.selected {
+  border-color: var(--gold);
+  background: #f4ead3;
+}
+
+.cal-day.muted {
+  color: #b0a898;
+}
+
+.avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: white;
+  font-weight: 800;
+  flex: none;
+}
+
+@media (min-width: 900px) {
+  .app-shell {
+    grid-template-columns: 220px 1fr;
+  }
+
+  .bottom-nav {
+    position: sticky;
+    top: 0;
+    height: 100dvh;
+    grid-template-columns: 1fr;
+    align-content: start;
+    padding: 28px 16px;
+    border-top: 0;
+    border-right: 1px solid var(--line);
+  }
+
+  .nav-btn {
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: 10px;
+    padding: 0 14px;
+    font-size: 15px;
+  }
+
+  .app-main {
+    width: min(860px, 100%);
+    padding: 32px 28px 48px;
+  }
+
+  .sheet-backdrop {
+    align-items: center;
+    padding: 24px;
+  }
+
+  .sheet {
+    border-radius: 24px;
+    max-height: min(86dvh, 860px);
+  }
+}
