@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { AuthUser } from "./auth";
 import { sql } from "./db";
 import { notifyUserEmail } from "./email";
+import { notifyUserPush } from "./push";
 import type {
   GameInput,
   GameResult,
@@ -95,6 +96,7 @@ type StatsRow = {
   wins: number;
   losses: number;
   ties: number;
+  entered_by_host: boolean;
 };
 
 type InviteRow = {
@@ -145,6 +147,7 @@ function mapStats(row: StatsRow): PlayerNightStats {
     wins: Number(row.wins),
     losses: Number(row.losses),
     ties: Number(row.ties),
+    enteredByHost: row.entered_by_host === true,
   };
 }
 
@@ -219,6 +222,13 @@ export async function requestFriend(userId: string, username: string): Promise<v
         "Friend request accepted",
         "Your Majan Night friend request was accepted. Open the app to see your friends.",
       );
+      await notifyUserPush(
+        existing[0].requester_id,
+        "friend",
+        "Friend request accepted",
+        "Your Majan Night friend request was accepted.",
+        "/?tab=friends",
+      );
       return;
     }
     throw new Error("Friend request already sent.");
@@ -234,6 +244,13 @@ export async function requestFriend(userId: string, username: string): Promise<v
     "New Majan Night friend request",
     "Someone sent you a friend request. Open Majan Night to accept or decline.",
   );
+  await notifyUserPush(
+    target[0].id,
+    "friend",
+    "New friend request",
+    "Someone sent you a friend request.",
+    "/?tab=friends",
+  );
 }
 
 export async function acceptFriend(userId: string, friendshipId: string): Promise<void> {
@@ -247,6 +264,13 @@ export async function acceptFriend(userId: string, friendshipId: string): Promis
     "friend",
     "Friend request accepted",
     "Your Majan Night friend request was accepted. Open the app to see your friends.",
+  );
+  await notifyUserPush(
+    updated[0].requester_id,
+    "friend",
+    "Friend request accepted",
+    "Your Majan Night friend request was accepted.",
+    "/?tab=friends",
   );
 }
 
@@ -350,7 +374,7 @@ async function loadGames(userId: string, gameId?: string): Promise<SocialGame[]>
     [ids, userId],
   );
   const statsRows = await sql<StatsRow>(
-    `select s.game_id, s.user_id, u.display_name, s.games_played, s.wins, s.losses, s.ties
+    `select s.game_id, s.user_id, u.display_name, s.games_played, s.wins, s.losses, s.ties, s.entered_by_host
      from player_night_stats s
      join users u on u.id = s.user_id
      where s.game_id = any($1::text[])
@@ -532,6 +556,7 @@ export async function inviteFriends(userId: string, gameId: string, inviteUserId
     );
     const title = (await sql<{ title: string }>("select title from games where id = $1", [gameId]))[0]?.title ?? "a game night";
     await notifyUserEmail(inviteId, "invite", "Majan Night invite", `You were invited to ${title}. Open Majan Night to RSVP.`);
+    await notifyUserPush(inviteId, "invite", "Majan Night invite", `You were invited to ${title}.`, `/?game=${gameId}`);
   }
   return getMyGame(userId, gameId);
 }
@@ -637,24 +662,51 @@ export async function saveMyNightStats(
   userId: string,
   gameId: string,
   input: PlayerStatsInput,
+  targetUserId = userId,
+  clear = false,
 ): Promise<SocialGame | { error: string; status: number }> {
   const game = await getMyGame(userId, gameId);
   if (!game) return { error: "That game night is not on your schedule.", status: 404 };
   if (!gameIsOver(game)) return { error: "Log stats after the game night is over.", status: 400 };
-  if (!(await canLogNightStats(userId, gameId))) {
+
+  const host = game.createdBy === userId;
+  if (targetUserId !== userId && !host) {
+    return { error: "Only the host can enter stats for another player.", status: 403 };
+  }
+  const attended = game.invites.some((invite) => invite.userId === targetUserId && invite.status === "going");
+  if (!attended && targetUserId !== game.createdBy) {
+    return { error: "Stats can only be entered for people who went.", status: 400 };
+  }
+  if (targetUserId === userId && !host && !(await canLogNightStats(userId, gameId))) {
     return { error: "Only the host and people who went can log stats.", status: 403 };
   }
-  await sql(
-    `insert into player_night_stats (game_id, user_id, games_played, wins, losses, ties, updated_at)
-     values ($1, $2, $3, $4, $5, $6, now())
-     on conflict (game_id, user_id) do update set
-       games_played = excluded.games_played,
-       wins = excluded.wins,
-       losses = excluded.losses,
-       ties = excluded.ties,
-       updated_at = now()`,
-    [gameId, userId, input.gamesPlayed, input.wins, input.losses, input.ties],
+
+  const existing = await sql<{ entered_by_host: boolean }>(
+    "select entered_by_host from player_night_stats where game_id = $1 and user_id = $2",
+    [gameId, targetUserId],
   );
+  if (!host && existing[0]?.entered_by_host) {
+    return { error: "The host already recorded your stats for this night.", status: 403 };
+  }
+
+  if (clear) {
+    if (!host) return { error: "Only the host can clear stats for this night.", status: 403 };
+    await sql("delete from player_night_stats where game_id = $1 and user_id = $2", [gameId, targetUserId]);
+  } else {
+    await sql(
+      `insert into player_night_stats (game_id, user_id, games_played, wins, losses, ties, entered_by_host, recorded_by, updated_at)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, now())
+       on conflict (game_id, user_id) do update set
+         games_played = excluded.games_played,
+         wins = excluded.wins,
+         losses = excluded.losses,
+         ties = excluded.ties,
+         entered_by_host = excluded.entered_by_host,
+         recorded_by = excluded.recorded_by,
+         updated_at = now()`,
+      [gameId, targetUserId, input.gamesPlayed, input.wins, input.losses, input.ties, host, userId],
+    );
+  }
   const updated = await getMyGame(userId, gameId);
   if (!updated) return { error: "Could not save those stats.", status: 500 };
   return updated;
@@ -678,6 +730,7 @@ async function notifyWaitlistSeatOpened(gameId: string, title: string, maxPlayer
       [randomUUID(), row.user_id, gameId, message],
     );
     await notifyUserEmail(row.user_id, "waitlist", "A Majan Night seat opened", message);
+    await notifyUserPush(row.user_id, "waitlist", "A seat opened", message, `/?game=${gameId}`);
   }
 }
 
@@ -730,6 +783,13 @@ export async function requestGameInvite(userId: string, gameId: string): Promise
     "Majan Night invite request",
     `Someone asked to join ${game.title}. Open Majan Night to approve or decline.`,
   );
+  await notifyUserPush(
+    game.createdBy,
+    "invite",
+    "Invite request",
+    `Someone asked to join ${game.title}.`,
+    `/?game=${gameId}`,
+  );
   const updated = await getMyGame(userId, gameId);
   if (!updated) return { error: "Could not send that invite request.", status: 500 };
   return updated;
@@ -772,6 +832,13 @@ export async function respondGameInviteRequest(
     action === "approve"
       ? `Your request to join ${title} was approved. Open Majan Night to RSVP.`
       : `Your request to join ${title} was declined.`,
+  );
+  await notifyUserPush(
+    requesterId,
+    "invite",
+    action === "approve" ? "Invite request approved" : "Invite request declined",
+    action === "approve" ? `Your request to join ${title} was approved.` : `Your request to join ${title} was declined.`,
+    `/?game=${gameId}`,
   );
   const updated = await getMyGame(hostId, gameId);
   if (!updated) return { error: "Could not update that invite request.", status: 500 };
