@@ -154,6 +154,16 @@ export function PlayApp() {
   const [wins, setWins] = useState("0");
   const [losses, setLosses] = useState("0");
   const [ties, setTies] = useState("0");
+  const [editing, setEditing] = useState(false);
+  const [editTitle, setEditTitle] = useState("");
+  const [editDate, setEditDate] = useState("");
+  const [editTime, setEditTime] = useState("");
+  const [editLocation, setEditLocation] = useState("");
+  const [editAddress, setEditAddress] = useState("");
+  const [editNotes, setEditNotes] = useState("");
+  const [editVisibility, setEditVisibility] = useState<"public" | "open" | "invite">("public");
+  const [editSeatChoice, setEditSeatChoice] = useState<"4" | "8" | "12" | "none" | "custom">("4");
+  const [editCustomSeats, setEditCustomSeats] = useState("4");
 
   function selectedWinners(game: Game) {
     const choices = winnerChoices(game).filter((invite) => winnerIds.includes(invite.userId));
@@ -303,8 +313,27 @@ export function PlayApp() {
     setCreating(false);
   }
 
+  function startEdit(game: Game) {
+    setEditing(true);
+    setEditTitle(game.title);
+    setEditDate(game.gameDate);
+    setEditTime(game.gameTime);
+    setEditLocation(game.locationName);
+    setEditAddress(game.address);
+    setEditNotes(game.notes);
+    setEditVisibility(game.visibility);
+    if (!game.maxPlayers) setEditSeatChoice("none");
+    else if (game.maxPlayers === 4 || game.maxPlayers === 8 || game.maxPlayers === 12) {
+      setEditSeatChoice(String(game.maxPlayers) as "4" | "8" | "12");
+    } else {
+      setEditSeatChoice("custom");
+      setEditCustomSeats(String(game.maxPlayers));
+    }
+  }
+
   function openGame(game: Game) {
     setSelectedGame(game);
+    setEditing(false);
     setWinnerIds(
       game.result?.winners.map((winner) => winner.friendId).filter((id): id is string => Boolean(id)) ??
         winnerChoices(game)
@@ -726,53 +755,111 @@ export function PlayApp() {
                 </p>
                 <p className="font-extrabold text-jade">{seatLine(selectedGame)}</p>
                 {selectedGame.createdBy === user.id ? (
-                  <div className="grid grid-cols-4 gap-2">
-                    {[4, 8, 12].map((seats) => (
-                      <button
-                        key={seats}
-                        type="button"
-                        className={selectedGame.maxPlayers === seats ? "soft-btn" : "ghost-btn"}
-                        onClick={async () => {
+                  editing ? (
+                    <form
+                      className="mt-2 grid gap-3"
+                      onSubmit={async (event) => {
+                        event.preventDefault();
+                        setError("");
+                        try {
+                          const maxPlayers =
+                            editSeatChoice === "none"
+                              ? null
+                              : editSeatChoice === "custom"
+                                ? Number(editCustomSeats)
+                                : Number(editSeatChoice);
                           const updated = await browserApi.updateGame(token, selectedGame.id, {
-                            title: selectedGame.title,
-                            gameDate: selectedGame.gameDate,
-                            gameTime: selectedGame.gameTime,
+                            title: editTitle,
+                            gameDate: editDate,
+                            gameTime: editTime,
                             hostName: selectedGame.hostName,
-                            locationName: selectedGame.locationName,
-                            address: selectedGame.address,
-                            notes: selectedGame.notes,
-                            maxPlayers: seats,
-                            visibility: selectedGame.visibility,
+                            locationName: editLocation,
+                            address: editAddress,
+                            notes: editNotes,
+                            maxPlayers,
+                            visibility: editVisibility,
                           });
                           setSelectedGame(updated);
+                          setEditing(false);
                           await refresh();
-                        }}
-                      >
-                        {seats} seats
-                      </button>
-                    ))}
-                    <button
-                      type="button"
-                      className={selectedGame.maxPlayers ? "ghost-btn" : "soft-btn"}
-                      onClick={async () => {
-                        const updated = await browserApi.updateGame(token, selectedGame.id, {
-                          title: selectedGame.title,
-                          gameDate: selectedGame.gameDate,
-                          gameTime: selectedGame.gameTime,
-                          hostName: selectedGame.hostName,
-                          locationName: selectedGame.locationName,
-                          address: selectedGame.address,
-                          notes: selectedGame.notes,
-                          maxPlayers: null,
-                          visibility: selectedGame.visibility,
-                        });
-                        setSelectedGame(updated);
-                        await refresh();
+                        } catch (err) {
+                          setError(err instanceof Error ? err.message : "Could not save those changes.");
+                        }
                       }}
                     >
-                      No limit
+                      <label className="field">
+                        <span>Title</span>
+                        <input value={editTitle} onChange={(event) => setEditTitle(event.target.value)} />
+                      </label>
+                      <label className="field">
+                        <span>Date</span>
+                        <input type="date" value={editDate} onChange={(event) => setEditDate(event.target.value)} />
+                      </label>
+                      <label className="field">
+                        <span>Time</span>
+                        <input type="time" value={editTime} onChange={(event) => setEditTime(event.target.value)} />
+                      </label>
+                      <label className="field">
+                        <span>Location</span>
+                        <input value={editLocation} onChange={(event) => setEditLocation(event.target.value)} />
+                      </label>
+                      <label className="field">
+                        <span>Address</span>
+                        <input value={editAddress} onChange={(event) => setEditAddress(event.target.value)} />
+                      </label>
+                      <label className="field">
+                        <span>Notes</span>
+                        <textarea value={editNotes} onChange={(event) => setEditNotes(event.target.value)} />
+                      </label>
+                      <p className="font-extrabold text-jade-deep">Who can see this night</p>
+                      <div className="grid grid-cols-3 gap-2">
+                        {(["public", "open", "invite"] as const).map((choice) => (
+                          <button
+                            key={choice}
+                            type="button"
+                            className={editVisibility === choice ? "soft-btn" : "ghost-btn"}
+                            onClick={() => setEditVisibility(choice)}
+                          >
+                            {choice === "public" ? "Public billboard" : choice === "open" ? "Friends" : "Invite only"}
+                          </button>
+                        ))}
+                      </div>
+                      <p className="font-extrabold text-jade-deep">Total seats</p>
+                      <div className="grid grid-cols-3 gap-2">
+                        {(["4", "8", "12", "none", "custom"] as const).map((choice) => (
+                          <button
+                            key={choice}
+                            type="button"
+                            className={editSeatChoice === choice ? "soft-btn" : "ghost-btn"}
+                            onClick={() => setEditSeatChoice(choice)}
+                          >
+                            {choice === "none" ? "No limit" : choice === "custom" ? "Custom" : choice}
+                          </button>
+                        ))}
+                      </div>
+                      {editSeatChoice === "custom" ? (
+                        <label className="field">
+                          <span>Custom seats</span>
+                          <input
+                            inputMode="numeric"
+                            value={editCustomSeats}
+                            onChange={(event) => setEditCustomSeats(event.target.value)}
+                          />
+                        </label>
+                      ) : null}
+                      {error ? <p className="font-extrabold text-[#8a4b3a]">{error}</p> : null}
+                      <button className="primary-btn" type="submit">
+                        Save changes
+                      </button>
+                      <button className="ghost-btn" type="button" onClick={() => setEditing(false)}>
+                        Cancel edit
+                      </button>
+                    </form>
+                  ) : (
+                    <button className="soft-btn" type="button" onClick={() => startEdit(selectedGame)}>
+                      Edit
                     </button>
-                  </div>
+                  )
                 ) : null}
                 <p>Going: {namesFor(selectedGame.invites, "going")}</p>
                 {selectedGame.createdBy !== user.id &&
@@ -934,7 +1021,14 @@ export function PlayApp() {
                 ) : null}
                 </>
                 )}
-                <button className="ghost-btn" type="button" onClick={() => setSelectedGame(null)}>
+                <button
+                  className="ghost-btn"
+                  type="button"
+                  onClick={() => {
+                    setSelectedGame(null);
+                    setEditing(false);
+                  }}
+                >
                   Close
                 </button>
               </section>
