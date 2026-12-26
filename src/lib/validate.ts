@@ -1,4 +1,4 @@
-import type { GameInput, ResultInput, RsvpStatus, ScoreLine, Winner } from "./types";
+import type { GameInput, PlayerStatsInput, ResultInput, RsvpStatus, ScoreLine, Winner } from "./types";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^\d{2}:\d{2}$/;
@@ -36,7 +36,9 @@ export function parseGameInput(body: unknown): GameInput | string {
     maxPlayers = n;
   }
 
-  return { title, gameDate, gameTime, hostName, locationName, address, maxPlayers, notes };
+  const visibility = data.visibility === "invite" || data.visibility === "public" ? data.visibility : "open";
+
+  return { title, gameDate, gameTime, hostName, locationName, address, maxPlayers, notes, visibility };
 }
 
 export function parseFriendName(body: unknown): string | { error: string } {
@@ -49,8 +51,8 @@ export function parseFriendName(body: unknown): string | { error: string } {
 export function parseRsvpStatus(body: unknown): RsvpStatus | { error: string } {
   if (!body || typeof body !== "object") return { error: "Please choose Going, Maybe, or Can't Make It." };
   const status = (body as Record<string, unknown>).status;
-  if (status === "going" || status === "maybe" || status === "cant") return status;
-  return { error: "Please choose Going, Maybe, or Can't Make It." };
+  if (status === "going" || status === "maybe" || status === "cant" || status === "waitlist") return status;
+  return { error: "Please choose Going, Maybe, Waiting room, or Can't Make It." };
 }
 
 function parseWinners(value: unknown): Winner[] | string {
@@ -109,6 +111,32 @@ export function parseResultInput(body: unknown): ResultInput | string {
     scores,
     notes: cleanMultiline(data.notes, 1000),
   };
+}
+
+function parseCount(value: unknown, label: string): number | string {
+  if (value === undefined || value === null || value === "") return 0;
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isInteger(n) || n < 0 || n > 999) return `${label} must be a whole number from 0 to 999.`;
+  return n;
+}
+
+export function parsePlayerStatsInput(body: unknown): PlayerStatsInput | string {
+  if (!body || typeof body !== "object") return "Please fill in your game stats.";
+  const data = body as Record<string, unknown>;
+  const wins = parseCount(data.wins, "Wins");
+  const losses = parseCount(data.losses, "Losses");
+  const ties = parseCount(data.ties, "Ties");
+  if (typeof wins === "string") return wins;
+  if (typeof losses === "string") return losses;
+  if (typeof ties === "string") return ties;
+  const recorded = wins + losses + ties;
+  let gamesPlayed = parseCount(data.gamesPlayed, "Games played");
+  if (typeof gamesPlayed === "string") return gamesPlayed;
+  if (data.gamesPlayed === undefined || data.gamesPlayed === null || data.gamesPlayed === "" || gamesPlayed === 0) {
+    gamesPlayed = recorded;
+  }
+  if (recorded > gamesPlayed) return "Wins, losses, and ties cannot be more than games played.";
+  return { gamesPlayed, wins, losses, ties };
 }
 
 export function mapsUrl(address: string, locationName: string): string | null {

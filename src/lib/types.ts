@@ -1,4 +1,4 @@
-export type RsvpStatus = "going" | "maybe" | "cant";
+export type RsvpStatus = "going" | "maybe" | "cant" | "waitlist";
 export type WinnerKind = "individual" | "team";
 
 export type Friend = {
@@ -66,6 +66,8 @@ export type AppState = {
   hasSampleData: boolean;
 };
 
+export type GameVisibility = "public" | "open" | "invite";
+
 export type GameInput = {
   title?: string;
   gameDate: string;
@@ -75,6 +77,7 @@ export type GameInput = {
   address?: string;
   maxPlayers?: number | null;
   notes?: string;
+  visibility?: GameVisibility;
 };
 
 export type ResultInput = {
@@ -83,4 +86,30 @@ export type ResultInput = {
   winners: Winner[];
   scores?: ScoreLine[] | null;
   notes?: string;
+};
+
+export type PlayerNightStats = {
+  userId: string;
+  displayName: string;
+  gamesPlayed: number;
+  wins: number;
+  losses: number;
+  ties: number;
+};
+
+export type PlayerStatsInput = {
+  gamesPlayed: number;
+  wins: number;
+  losses: number;
+  ties: number;
+};
+
+export type PersonalStats = {
+  nightsAttended: number;
+  nightsLogged: number;
+  gamesPlayed: number;
+  wins: number;
+  losses: number;
+  ties: number;
+  winPercent: number;
 };

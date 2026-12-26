@@ -1,7 +1,17 @@
 import { randomUUID } from "node:crypto";
 import type { AuthUser } from "./auth";
 import { sql } from "./db";
-import type { GameInput, GameResult, ResultInput, RsvpStatus, ScoreLine, Winner } from "./types";
+import type {
+  GameInput,
+  GameResult,
+  PersonalStats,
+  PlayerNightStats,
+  PlayerStatsInput,
+  ResultInput,
+  RsvpStatus,
+  ScoreLine,
+  Winner,
+} from "./types";
 
 export type PublicUser = {
   id: string;
@@ -17,6 +27,13 @@ export type FriendRequest = {
 };
 
 export type InviteStatus = "invited" | RsvpStatus;
+
+export type AppNotification = {
+  id: string;
+  gameId: string;
+  message: string;
+  createdAt: string;
+};
 
 export type GameInvite = {
   userId: string;
@@ -37,8 +54,14 @@ export type SocialGame = {
   maxPlayers: number | null;
   notes: string;
   createdBy: string;
+  endedAt: string | null;
+  visibility: "public" | "open" | "invite";
   invites: GameInvite[];
+  inviteRequests: { userId: string; displayName: string; username: string }[];
+  myInviteRequest: "pending" | "approved" | "declined" | null;
   result: GameResult | null;
+  myStats: PlayerNightStats | null;
+  playerStats: PlayerNightStats[];
 };
 
 type UserRow = {
@@ -59,6 +82,18 @@ type GameRow = {
   max_players: number | null;
   notes: string;
   created_by: string;
+  ended_at: string | Date | null;
+  visibility: "public" | "open" | "invite";
+};
+
+type StatsRow = {
+  game_id: string;
+  user_id: string;
+  display_name: string;
+  games_played: number;
+  wins: number;
+  losses: number;
+  ties: number;
 };
 
 type InviteRow = {
@@ -94,6 +129,22 @@ function asJson<T>(value: T | string | null): T | null {
     }
   }
   return value;
+}
+
+function asIso(value: string | Date | null): string | null {
+  if (!value) return null;
+  return typeof value === "string" ? value : value.toISOString();
+}
+
+function mapStats(row: StatsRow): PlayerNightStats {
+  return {
+    userId: row.user_id,
+    displayName: row.display_name,
+    gamesPlayed: Number(row.games_played),
+    wins: Number(row.wins),
+    losses: Number(row.losses),
+    ties: Number(row.ties),
+  };
 }
 
 function mapResult(row: ResultRow): GameResult {
@@ -204,7 +255,20 @@ async function canSeeGame(userId: string, gameId: string): Promise<boolean> {
   const rows = await sql<{ id: string }>(
     `select g.id from games g
      left join game_invites i on i.game_id = g.id and i.user_id = $2
-     where g.id = $1 and (g.created_by = $2 or i.user_id = $2)`,
+     where g.id = $1 and (
+       g.created_by = $2
+       or i.user_id = $2
+       or g.visibility = 'public'
+       or (
+         g.visibility = 'open'
+         and exists (
+           select 1 from friendships f
+           where f.status = 'accepted'
+             and ((f.requester_id = $2 and f.addressee_id = g.created_by)
+               or (f.addressee_id = $2 and f.requester_id = g.created_by))
+         )
+       )
+     )`,
     [gameId, userId],
   );
   return Boolean(rows[0]);
@@ -213,11 +277,24 @@ async function canSeeGame(userId: string, gameId: string): Promise<boolean> {
 async function loadGames(userId: string, gameId?: string): Promise<SocialGame[]> {
   const gameRows = await sql<GameRow>(
     `select distinct g.id, g.title, g.game_date, g.game_time, g.host_name, g.location_name, g.address,
-            g.max_players, g.notes, g.created_by
+            g.max_players, g.notes, g.created_by, g.ended_at, g.visibility
      from games g
      left join game_invites i on i.game_id = g.id
      where g.created_by is not null
-       and (g.created_by = $1 or i.user_id = $1)
+       and (
+         g.created_by = $1
+         or i.user_id = $1
+         or g.visibility = 'public'
+         or (
+           g.visibility = 'open'
+           and exists (
+             select 1 from friendships f
+             where f.status = 'accepted'
+               and ((f.requester_id = $1 and f.addressee_id = g.created_by)
+                 or (f.addressee_id = $1 and f.requester_id = g.created_by))
+           )
+         )
+       )
        and ($2::text is null or g.id = $2)
      order by g.game_date, g.game_time`,
     [userId, gameId ?? null],
@@ -237,6 +314,30 @@ async function loadGames(userId: string, gameId?: string): Promise<SocialGame[]>
      from results where game_id = any($1::text[])`,
     [ids],
   );
+  const requestRows = await sql<{ game_id: string; user_id: string; display_name: string; username: string }>(
+    `select r.game_id, r.user_id, u.display_name, u.username
+     from game_invite_requests r
+     join users u on u.id = r.user_id
+     join games g on g.id = r.game_id
+     where r.game_id = any($1::text[])
+       and r.status = 'pending'
+       and g.created_by = $2
+     order by r.created_at`,
+    [ids, userId],
+  );
+  const myRequestRows = await sql<{ game_id: string; status: "pending" | "approved" | "declined" }>(
+    `select game_id, status from game_invite_requests
+     where game_id = any($1::text[]) and user_id = $2`,
+    [ids, userId],
+  );
+  const statsRows = await sql<StatsRow>(
+    `select s.game_id, s.user_id, u.display_name, s.games_played, s.wins, s.losses, s.ties
+     from player_night_stats s
+     join users u on u.id = s.user_id
+     where s.game_id = any($1::text[])
+     order by lower(u.display_name)`,
+    [ids],
+  );
   const invitesByGame = new Map<string, GameInvite[]>();
   for (const row of inviteRows) {
     const list = invitesByGame.get(row.game_id) ?? [];
@@ -250,20 +351,44 @@ async function loadGames(userId: string, gameId?: string): Promise<SocialGame[]>
     invitesByGame.set(row.game_id, list);
   }
   const resultsByGame = new Map(resultRows.map((row) => [row.game_id, mapResult(row)]));
-  return gameRows.map((row) => ({
-    id: row.id,
-    title: row.title,
-    gameDate: row.game_date,
-    gameTime: row.game_time.slice(0, 5),
-    hostName: row.host_name,
-    locationName: row.location_name,
-    address: row.address,
-    maxPlayers: row.max_players,
-    notes: row.notes,
-    createdBy: row.created_by,
-    invites: invitesByGame.get(row.id) ?? [],
-    result: resultsByGame.get(row.id) ?? null,
-  }));
+  const requestsByGame = new Map<string, { userId: string; displayName: string; username: string }[]>();
+  for (const row of requestRows) {
+    const list = requestsByGame.get(row.game_id) ?? [];
+    list.push({ userId: row.user_id, displayName: row.display_name, username: row.username });
+    requestsByGame.set(row.game_id, list);
+  }
+  const statsByGame = new Map<string, PlayerNightStats[]>();
+  for (const row of statsRows) {
+    const list = statsByGame.get(row.game_id) ?? [];
+    list.push(mapStats(row));
+    statsByGame.set(row.game_id, list);
+  }
+  return gameRows.map((row) => {
+    const playerStats = statsByGame.get(row.id) ?? [];
+    return {
+      id: row.id,
+      title: row.title,
+      gameDate: row.game_date,
+      gameTime: row.game_time.slice(0, 5),
+      hostName: row.host_name,
+      locationName: row.location_name,
+      address:
+        row.created_by === userId || (invitesByGame.get(row.id) ?? []).some((invite) => invite.userId === userId)
+          ? row.address
+          : "",
+      maxPlayers: row.max_players,
+      notes: row.notes,
+      createdBy: row.created_by,
+      endedAt: asIso(row.ended_at),
+      visibility: row.visibility === "invite" || row.visibility === "public" ? row.visibility : "open",
+      invites: invitesByGame.get(row.id) ?? [],
+      inviteRequests: requestsByGame.get(row.id) ?? [],
+      myInviteRequest: myRequestRows.find((request) => request.game_id === row.id)?.status ?? null,
+      result: resultsByGame.get(row.id) ?? null,
+      myStats: playerStats.find((entry) => entry.userId === userId) ?? null,
+      playerStats,
+    };
+  });
 }
 
 export async function listMyGames(userId: string): Promise<SocialGame[]> {
@@ -278,8 +403,8 @@ export async function getMyGame(userId: string, gameId: string): Promise<SocialG
 export async function createOwnedGame(user: AuthUser, input: GameInput, inviteUserIds: string[]): Promise<SocialGame> {
   const id = randomUUID();
   await sql(
-    `insert into games (id, title, game_date, game_time, host_name, location_name, address, max_players, notes, is_sample, created_by)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, false, $10)`,
+    `insert into games (id, title, game_date, game_time, host_name, location_name, address, max_players, notes, is_sample, created_by, visibility)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, false, $10, $11)`,
     [
       id,
       input.title || "Majan Night",
@@ -291,6 +416,7 @@ export async function createOwnedGame(user: AuthUser, input: GameInput, inviteUs
       input.maxPlayers ?? null,
       input.notes ?? "",
       user.id,
+      input.visibility === "invite" || input.visibility === "public" ? input.visibility : "open",
     ],
   );
   await sql("insert into game_invites (game_id, user_id, status) values ($1, $2, 'going')", [id, user.id]);
@@ -355,19 +481,46 @@ export async function inviteFriends(userId: string, gameId: string, inviteUserId
   return getMyGame(userId, gameId);
 }
 
-export async function rsvpToGame(userId: string, gameId: string, status: RsvpStatus): Promise<SocialGame | null> {
-  if (!(await canSeeGame(userId, gameId))) return null;
-  const invite = await sql<{ user_id: string }>("select user_id from game_invites where game_id = $1 and user_id = $2", [
-    gameId,
-    userId,
-  ]);
-  if (!invite[0]) return null;
-  await sql("update game_invites set status = $3, updated_at = now() where game_id = $1 and user_id = $2", [
-    gameId,
-    userId,
-    status,
-  ]);
-  return getMyGame(userId, gameId);
+export async function rsvpToGame(
+  userId: string,
+  gameId: string,
+  status: RsvpStatus,
+): Promise<SocialGame | { error: string; status: number }> {
+  if (!(await canSeeGame(userId, gameId))) return { error: "You cannot see that game night.", status: 404 };
+  const game = await getMyGame(userId, gameId);
+  if (!game) return { error: "That game night is not on your schedule.", status: 404 };
+  if (gameIsOver(game)) return { error: "That game night is already over.", status: 400 };
+
+  const invite = game.invites.find((row) => row.userId === userId);
+  if (!invite) {
+    return { error: "Request an invite before you RSVP.", status: 403 };
+  }
+
+  const previousStatus = invite?.status ?? null;
+
+  if (status === "going") {
+    const going = await sql<{ count: string | number }>(
+      "select count(*) as count from game_invites where game_id = $1 and status = 'going'",
+      [gameId],
+    );
+    const alreadyGoing = previousStatus === "going";
+    if (game.maxPlayers && !alreadyGoing && Number(going[0]?.count ?? 0) >= game.maxPlayers) {
+      return { error: "This game night is full.", status: 409 };
+    }
+  }
+
+  await sql(
+    `insert into game_invites (game_id, user_id, status) values ($1, $2, $3)
+     on conflict (game_id, user_id) do update set status = excluded.status, updated_at = now()`,
+    [gameId, userId, status],
+  );
+
+  if (previousStatus === "going" && status !== "going") {
+    await notifyWaitlistSeatOpened(gameId, game.title, game.maxPlayers);
+  }
+  const updated = await getMyGame(userId, gameId);
+  if (!updated) return { error: "Could not save that RSVP.", status: 500 };
+  return updated;
 }
 
 export async function saveOwnedResult(userId: string, gameId: string, input: ResultInput): Promise<SocialGame | null> {
@@ -392,5 +545,202 @@ export async function saveOwnedResult(userId: string, gameId: string, input: Res
       input.notes ?? "",
     ],
   );
+  await sql("update games set ended_at = coalesce(ended_at, now()), updated_at = now() where id = $1", [gameId]);
   return getMyGame(userId, gameId);
+}
+
+export function gameIsOver(game: Pick<SocialGame, "endedAt" | "result">): boolean {
+  return Boolean(game.endedAt || game.result);
+}
+
+export async function endOwnedGame(userId: string, gameId: string): Promise<SocialGame | null> {
+  const updated = await sql<{ id: string }>(
+    `update games
+     set ended_at = coalesce(ended_at, now()), updated_at = now()
+     where id = $1 and created_by = $2
+     returning id`,
+    [gameId, userId],
+  );
+  if (!updated[0]) return null;
+  return getMyGame(userId, gameId);
+}
+
+async function canLogNightStats(userId: string, gameId: string): Promise<boolean> {
+  const rows = await sql<{ created_by: string; status: string | null }>(
+    `select g.created_by, i.status
+     from games g
+     left join game_invites i on i.game_id = g.id and i.user_id = $2
+     where g.id = $1`,
+    [gameId, userId],
+  );
+  const row = rows[0];
+  if (!row) return false;
+  return row.created_by === userId || row.status === "going";
+}
+
+export async function saveMyNightStats(
+  userId: string,
+  gameId: string,
+  input: PlayerStatsInput,
+): Promise<SocialGame | { error: string; status: number }> {
+  const game = await getMyGame(userId, gameId);
+  if (!game) return { error: "That game night is not on your schedule.", status: 404 };
+  if (!gameIsOver(game)) return { error: "Log stats after the game night is over.", status: 400 };
+  if (!(await canLogNightStats(userId, gameId))) {
+    return { error: "Only the host and people who went can log stats.", status: 403 };
+  }
+  await sql(
+    `insert into player_night_stats (game_id, user_id, games_played, wins, losses, ties, updated_at)
+     values ($1, $2, $3, $4, $5, $6, now())
+     on conflict (game_id, user_id) do update set
+       games_played = excluded.games_played,
+       wins = excluded.wins,
+       losses = excluded.losses,
+       ties = excluded.ties,
+       updated_at = now()`,
+    [gameId, userId, input.gamesPlayed, input.wins, input.losses, input.ties],
+  );
+  const updated = await getMyGame(userId, gameId);
+  if (!updated) return { error: "Could not save those stats.", status: 500 };
+  return updated;
+}
+
+async function notifyWaitlistSeatOpened(gameId: string, title: string, maxPlayers: number | null): Promise<void> {
+  const going = await sql<{ count: string | number }>(
+    "select count(*) as count from game_invites where game_id = $1 and status = 'going'",
+    [gameId],
+  );
+  if (maxPlayers && Number(going[0]?.count ?? 0) >= maxPlayers) return;
+  const waiting = await sql<{ user_id: string }>(
+    "select user_id from game_invites where game_id = $1 and status = 'waitlist'",
+    [gameId],
+  );
+  const message = `A spot opened up for ${title} — tap to view or claim a seat`;
+  for (const row of waiting) {
+    await sql(
+      `insert into notifications (id, user_id, game_id, message)
+       values ($1, $2, $3, $4)`,
+      [randomUUID(), row.user_id, gameId, message],
+    );
+  }
+}
+
+export async function listNotifications(userId: string): Promise<AppNotification[]> {
+  const rows = await sql<{ id: string; game_id: string; message: string; created_at: string | Date }>(
+    `select id, game_id, message, created_at
+     from notifications
+     where user_id = $1 and dismissed_at is null
+     order by created_at desc
+     limit 20`,
+    [userId],
+  );
+  return rows.map((row) => ({
+    id: row.id,
+    gameId: row.game_id,
+    message: row.message,
+    createdAt: typeof row.created_at === "string" ? row.created_at : row.created_at.toISOString(),
+  }));
+}
+
+export async function dismissNotification(userId: string, notificationId: string): Promise<boolean> {
+  const updated = await sql<{ id: string }>(
+    `update notifications
+     set dismissed_at = now()
+     where id = $1 and user_id = $2 and dismissed_at is null
+     returning id`,
+    [notificationId, userId],
+  );
+  return Boolean(updated[0]);
+}
+
+export async function requestGameInvite(userId: string, gameId: string): Promise<SocialGame | { error: string; status: number }> {
+  const game = await getMyGame(userId, gameId);
+  if (!game) return { error: "That game night is not available.", status: 404 };
+  if (game.createdBy === userId) return { error: "You already host this game night.", status: 400 };
+  if (game.invites.some((invite) => invite.userId === userId)) {
+    return { error: "You are already on this game night.", status: 400 };
+  }
+  if (game.visibility !== "public") return { error: "This game night is not on the public billboard.", status: 403 };
+  if (gameIsOver(game)) return { error: "That game night is already over.", status: 400 };
+  await sql(
+    `insert into game_invite_requests (game_id, user_id, status)
+     values ($1, $2, 'pending')
+     on conflict (game_id, user_id) do update set status = 'pending', updated_at = now()`,
+    [gameId, userId],
+  );
+  const updated = await getMyGame(userId, gameId);
+  if (!updated) return { error: "Could not send that invite request.", status: 500 };
+  return updated;
+}
+
+export async function respondGameInviteRequest(
+  hostId: string,
+  gameId: string,
+  requesterId: string,
+  action: "approve" | "decline",
+): Promise<SocialGame | { error: string; status: number }> {
+  const owned = await sql<{ id: string }>("select id from games where id = $1 and created_by = $2", [gameId, hostId]);
+  if (!owned[0]) return { error: "Only the host can answer invite requests.", status: 403 };
+  const pending = await sql<{ user_id: string }>(
+    "select user_id from game_invite_requests where game_id = $1 and user_id = $2 and status = 'pending'",
+    [gameId, requesterId],
+  );
+  if (!pending[0]) return { error: "That invite request is gone.", status: 404 };
+  if (action === "decline") {
+    await sql(
+      "update game_invite_requests set status = 'declined', updated_at = now() where game_id = $1 and user_id = $2",
+      [gameId, requesterId],
+    );
+  } else {
+    await sql(
+      "update game_invite_requests set status = 'approved', updated_at = now() where game_id = $1 and user_id = $2",
+      [gameId, requesterId],
+    );
+    await sql(
+      `insert into game_invites (game_id, user_id, status) values ($1, $2, 'invited')
+       on conflict (game_id, user_id) do nothing`,
+      [gameId, requesterId],
+    );
+  }
+  const updated = await getMyGame(hostId, gameId);
+  if (!updated) return { error: "Could not update that invite request.", status: 500 };
+  return updated;
+}
+
+export async function getPersonalStats(userId: string): Promise<PersonalStats> {
+  const attended = await sql<{ count: string | number }>(
+    `select count(*) as count
+     from games g
+     left join game_invites i on i.game_id = g.id and i.user_id = $1
+     where (g.ended_at is not null or exists (select 1 from results r where r.game_id = g.id))
+       and (g.created_by = $1 or i.status = 'going')`,
+    [userId],
+  );
+  const totals = await sql<{
+    nights_logged: string | number;
+    games_played: string | number | null;
+    wins: string | number | null;
+    losses: string | number | null;
+    ties: string | number | null;
+  }>(
+    `select count(*) as nights_logged,
+            coalesce(sum(games_played), 0) as games_played,
+            coalesce(sum(wins), 0) as wins,
+            coalesce(sum(losses), 0) as losses,
+            coalesce(sum(ties), 0) as ties
+     from player_night_stats
+     where user_id = $1`,
+    [userId],
+  );
+  const gamesPlayed = Number(totals[0]?.games_played ?? 0);
+  const wins = Number(totals[0]?.wins ?? 0);
+  return {
+    nightsAttended: Number(attended[0]?.count ?? 0),
+    nightsLogged: Number(totals[0]?.nights_logged ?? 0),
+    gamesPlayed,
+    wins,
+    losses: Number(totals[0]?.losses ?? 0),
+    ties: Number(totals[0]?.ties ?? 0),
+    winPercent: gamesPlayed > 0 ? Math.round((wins / gamesPlayed) * 100) : 0,
+  };
 }

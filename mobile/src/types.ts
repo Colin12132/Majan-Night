@@ -16,7 +16,26 @@ export type Invite = {
   username: string;
   displayName: string;
   accent: string;
-  status: "invited" | "going" | "maybe" | "cant";
+  status: "invited" | "going" | "maybe" | "cant" | "waitlist";
+};
+
+export type PlayerNightStats = {
+  userId: string;
+  displayName: string;
+  gamesPlayed: number;
+  wins: number;
+  losses: number;
+  ties: number;
+};
+
+export type PersonalStats = {
+  nightsAttended: number;
+  nightsLogged: number;
+  gamesPlayed: number;
+  wins: number;
+  losses: number;
+  ties: number;
+  winPercent: number;
 };
 
 export type Game = {
@@ -30,6 +49,8 @@ export type Game = {
   maxPlayers: number | null;
   notes: string;
   createdBy: string;
+  endedAt: string | null;
+  visibility: "public" | "open" | "invite";
   invites: Invite[];
   result: {
     winnerKind: "individual" | "team";
@@ -37,4 +58,6 @@ export type Game = {
     winners: { friendId: string | null; name: string }[];
     notes: string;
   } | null;
+  myStats: PlayerNightStats | null;
+  playerStats: PlayerNightStats[];
 };

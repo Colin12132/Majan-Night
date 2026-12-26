@@ -5,13 +5,25 @@ import {
   browserApi,
   type FriendRequest,
   type Game,
+  type Invite,
+  type PersonalStats,
+  type AppNotification,
   type User,
 } from "@/lib/browser-api";
 
-type Tab = "games" | "friends" | "account";
+type Tab = "games" | "history" | "friends" | "account";
 type AuthMode = "login" | "register";
 
 const TOKEN_KEY = "majan-night-token";
+const EMPTY_STATS: PersonalStats = {
+  nightsAttended: 0,
+  nightsLogged: 0,
+  gamesPlayed: 0,
+  wins: 0,
+  losses: 0,
+  ties: 0,
+  winPercent: 0,
+};
 
 function todayIso(): string {
   const now = new Date();
@@ -20,12 +32,66 @@ function todayIso(): string {
   return `${now.getFullYear()}-${month}-${day}`;
 }
 
+function gameIsOver(game: Game): boolean {
+  return Boolean(game.endedAt || game.result);
+}
+
+function namesFor(invites: Invite[], status: Invite["status"]): string {
+  const names = invites.filter((invite) => invite.status === status).map((invite) => invite.displayName);
+  return names.length ? names.join(", ") : "None";
+}
+
+function goingPreview(game: Game): string {
+  const names = game.invites.filter((invite) => invite.status === "going").map((invite) => invite.displayName);
+  return names.length ? names.join(", ") : "No one yet";
+}
+
+function attendedNames(game: Game): string {
+  return goingPreview(game);
+}
+
+function goingCount(game: Game): number {
+  return game.invites.filter((invite) => invite.status === "going").length;
+}
+
+function isFull(game: Game): boolean {
+  return Boolean(game.maxPlayers && goingCount(game) >= game.maxPlayers);
+}
+
+function seatLine(game: Game): string {
+  const going = goingCount(game);
+  if (game.maxPlayers) {
+    const available = Math.max(0, game.maxPlayers - going);
+    if (available === 0) return `${going}/${game.maxPlayers} seats filled · 0 available (Full)`;
+    return `${available} of ${game.maxPlayers} seats available`;
+  }
+  return tableStatus(game);
+}
+
+function tableStatus(game: Game): string {
+  const going = goingCount(game);
+  if (game.maxPlayers) {
+    const tables = Math.floor(going / 4);
+    const ready = tables > 0 ? ` · ${tables} table${tables === 1 ? "" : "s"} ready` : "";
+    return `${going}/${game.maxPlayers} going${ready}${isFull(game) ? " · Full" : ""}`;
+  }
+  if (going === 0) return "0 going · need 4 more for a table of 4";
+  const remainder = going % 4;
+  if (remainder === 0) {
+    const tables = going / 4;
+    return `${going} going · ${tables} table${tables === 1 ? "" : "s"} ready`;
+  }
+  return `${going} going · need ${4 - remainder} more for a table of 4`;
+}
+
 export function PlayApp() {
   const [booting, setBooting] = useState(true);
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [tab, setTab] = useState<Tab>("games");
   const [games, setGames] = useState<Game[]>([]);
+  const [stats, setStats] = useState<PersonalStats>(EMPTY_STATS);
+  const [alerts, setAlerts] = useState<AppNotification[]>([]);
   const [friends, setFriends] = useState<User[]>([]);
   const [requests, setRequests] = useState<FriendRequest[]>([]);
   const [error, setError] = useState("");
@@ -42,19 +108,37 @@ export function PlayApp() {
   const [locationName, setLocationName] = useState("");
   const [address, setAddress] = useState("");
   const [notes, setNotes] = useState("");
+  const [visibility, setVisibility] = useState<"public" | "open" | "invite">("public");
+  const [seatChoice, setSeatChoice] = useState<"4" | "8" | "12" | "none" | "custom">("4");
+  const [customSeats, setCustomSeats] = useState("4");
   const [inviteIds, setInviteIds] = useState<string[]>([]);
   const [selectedGame, setSelectedGame] = useState<Game | null>(null);
   const [winnerId, setWinnerId] = useState("");
+  const [gamesPlayed, setGamesPlayed] = useState("0");
+  const [wins, setWins] = useState("0");
+  const [losses, setLosses] = useState("0");
+  const [ties, setTies] = useState("0");
+
+  function fillStatsForm(game: Game) {
+    setGamesPlayed(String(game.myStats?.gamesPlayed ?? 0));
+    setWins(String(game.myStats?.wins ?? 0));
+    setLosses(String(game.myStats?.losses ?? 0));
+    setTies(String(game.myStats?.ties ?? 0));
+  }
 
   async function refresh(nextToken = token) {
     if (!nextToken) return;
-    const [gameData, friendData] = await Promise.all([
+    const [gameData, friendData, statsData, alertData] = await Promise.all([
       browserApi.games(nextToken),
       browserApi.friends(nextToken),
+      browserApi.stats(nextToken),
+      browserApi.notifications(nextToken),
     ]);
     setGames(gameData.games);
     setFriends(friendData.friends);
     setRequests(friendData.requests);
+    setStats(statsData.stats);
+    setAlerts(alertData.notifications);
     setSelectedGame((current) =>
       current ? (gameData.games.find((game) => game.id === current.id) ?? current) : null,
     );
@@ -79,8 +163,22 @@ export function PlayApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const upcoming = useMemo(() => games.filter((game) => !game.result), [games]);
-  const history = useMemo(() => games.filter((game) => game.result), [games]);
+  const upcoming = useMemo(() => games.filter((game) => !gameIsOver(game)), [games]);
+  const billboard = useMemo(
+    () =>
+      upcoming.filter(
+        (game) =>
+          game.visibility === "public" &&
+          game.createdBy !== user?.id &&
+          !game.invites.some((invite) => invite.userId === user?.id),
+      ),
+    [upcoming, user],
+  );
+  const myUpcoming = useMemo(
+    () => upcoming.filter((game) => !billboard.some((item) => item.id === game.id)),
+    [upcoming, billboard],
+  );
+  const history = useMemo(() => games.filter((game) => gameIsOver(game)), [games]);
 
   async function submitAuth(event: FormEvent) {
     event.preventDefault();
@@ -106,6 +204,8 @@ export function PlayApp() {
     setToken(null);
     setUser(null);
     setGames([]);
+    setStats(EMPTY_STATS);
+    setAlerts([]);
     setFriends([]);
     setRequests([]);
     setSelectedGame(null);
@@ -117,6 +217,12 @@ export function PlayApp() {
     setSearchHits([]);
     setError("");
     setCreating(false);
+  }
+
+  function openGame(game: Game) {
+    setSelectedGame(game);
+    setWinnerId(game.invites.find((invite) => invite.status === "going")?.userId ?? user?.id ?? "");
+    fillStatsForm(game);
   }
 
   if (booting) {
@@ -173,12 +279,44 @@ export function PlayApp() {
     );
   }
 
+  const canLogStats =
+    selectedGame &&
+    gameIsOver(selectedGame) &&
+    (selectedGame.createdBy === user.id ||
+      selectedGame.invites.some((invite) => invite.userId === user.id && invite.status === "going"));
+
   return (
     <div className="app-shell">
       <main className="app-main">
         <p className="text-sm font-extrabold tracking-[0.16em] text-gold-deep uppercase">Signed in as {user.displayName}</p>
         <h1 className="font-[family-name:var(--font-fraunces)] text-4xl text-jade-deep">Majan Night</h1>
         {error ? <p className="mt-3 font-extrabold text-[#8a4b3a]">{error}</p> : null}
+        {alerts.map((alert) => (
+          <div key={alert.id} className="card mt-3 grid gap-2 p-3">
+            <button
+              type="button"
+              className="text-left font-extrabold text-jade-deep"
+              onClick={() => {
+                const game = games.find((item) => item.id === alert.gameId);
+                if (!game) return;
+                setTab(gameIsOver(game) ? "history" : "games");
+                openGame(game);
+              }}
+            >
+              {alert.message}
+            </button>
+            <button
+              type="button"
+              className="ghost-btn"
+              onClick={async () => {
+                await browserApi.dismissNotification(token, alert.id);
+                await refresh();
+              }}
+            >
+              Dismiss
+            </button>
+          </div>
+        ))}
 
         {tab === "games" ? (
           <section className="mt-5">
@@ -192,6 +330,12 @@ export function PlayApp() {
                   event.preventDefault();
                   setError("");
                   try {
+                    const maxPlayers =
+                      seatChoice === "none"
+                        ? null
+                        : seatChoice === "custom"
+                          ? Number(customSeats)
+                          : Number(seatChoice);
                     await browserApi.createGame(token, {
                       title,
                       gameDate,
@@ -200,6 +344,8 @@ export function PlayApp() {
                       locationName,
                       address,
                       notes,
+                      visibility,
+                      maxPlayers,
                       inviteUserIds: inviteIds,
                     });
                     setCreating(false);
@@ -237,6 +383,49 @@ export function PlayApp() {
                   <span>Notes</span>
                   <textarea value={notes} onChange={(event) => setNotes(event.target.value)} />
                 </label>
+                <p className="font-extrabold text-jade-deep">Who can see this night</p>
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    className={visibility === "public" ? "soft-btn" : "ghost-btn"}
+                    onClick={() => setVisibility("public")}
+                  >
+                    Public billboard
+                  </button>
+                  <button
+                    type="button"
+                    className={visibility === "open" ? "soft-btn" : "ghost-btn"}
+                    onClick={() => setVisibility("open")}
+                  >
+                    Friends
+                  </button>
+                  <button
+                    type="button"
+                    className={visibility === "invite" ? "soft-btn" : "ghost-btn"}
+                    onClick={() => setVisibility("invite")}
+                  >
+                    Invite only
+                  </button>
+                </div>
+                <p className="font-extrabold text-jade-deep">Total seats</p>
+                <div className="grid grid-cols-3 gap-2">
+                  {(["4", "8", "12", "none", "custom"] as const).map((choice) => (
+                    <button
+                      key={choice}
+                      type="button"
+                      className={seatChoice === choice ? "soft-btn" : "ghost-btn"}
+                      onClick={() => setSeatChoice(choice)}
+                    >
+                      {choice === "none" ? "No limit" : choice === "custom" ? "Custom" : choice}
+                    </button>
+                  ))}
+                </div>
+                {seatChoice === "custom" ? (
+                  <label className="field">
+                    <span>Custom seats</span>
+                    <input inputMode="numeric" value={customSeats} onChange={(event) => setCustomSeats(event.target.value)} />
+                  </label>
+                ) : null}
                 <p className="font-extrabold text-jade-deep">Invite friends</p>
                 {friends.length === 0 ? <p className="text-muted">Add a friend first, then invite them here.</p> : null}
                 {friends.map((friend) => {
@@ -267,21 +456,11 @@ export function PlayApp() {
               </form>
             ) : null}
 
-            <h2 className="mt-6 text-xl font-bold text-jade-deep">Upcoming</h2>
-            {upcoming.length === 0 ? (
-              <p className="mt-2 text-muted">No upcoming games yet. Host one and invite friends.</p>
-            ) : null}
+            <h2 className="mt-6 text-xl font-bold text-jade-deep">Billboard</h2>
+            {billboard.length === 0 ? <p className="mt-2 text-muted">No public game nights right now.</p> : null}
             <div className="mt-3 grid gap-3">
-              {upcoming.map((game) => (
-                <button
-                  key={game.id}
-                  type="button"
-                  className="card p-4 text-left"
-                  onClick={() => {
-                    setSelectedGame(game);
-                    setWinnerId(game.invites.find((invite) => invite.status === "going")?.userId ?? user.id);
-                  }}
-                >
+              {billboard.map((game) => (
+                <button key={game.id} type="button" className="card p-4 text-left" onClick={() => openGame(game)}>
                   <p className="text-lg font-bold text-jade-deep">{game.title}</p>
                   <p className="text-muted">
                     {game.gameDate} · {game.gameTime}
@@ -289,14 +468,33 @@ export function PlayApp() {
                   <p>
                     {game.hostName} at {game.locationName}
                   </p>
-                  <p className="font-extrabold text-jade">
-                    {game.invites.filter((invite) => invite.status === "going").length} going · {game.invites.length} invited
-                  </p>
+                  <p className="font-extrabold text-jade">Going: {goingPreview(game)}</p>
+                  <p className="font-extrabold text-jade">{seatLine(game)}</p>
                 </button>
               ))}
             </div>
 
-            {selectedGame && !selectedGame.result ? (
+            <h2 className="mt-6 text-xl font-bold text-jade-deep">Upcoming</h2>
+            {myUpcoming.length === 0 ? (
+              <p className="mt-2 text-muted">No upcoming games yet. Host one and invite friends.</p>
+            ) : null}
+            <div className="mt-3 grid gap-3">
+              {myUpcoming.map((game) => (
+                <button key={game.id} type="button" className="card p-4 text-left" onClick={() => openGame(game)}>
+                  <p className="text-lg font-bold text-jade-deep">{game.title}</p>
+                  <p className="text-muted">
+                    {game.gameDate} · {game.gameTime}
+                  </p>
+                  <p>
+                    {game.hostName} at {game.locationName}
+                  </p>
+                  <p className="font-extrabold text-jade">Going: {goingPreview(game)}</p>
+                  <p className="font-extrabold text-jade">{seatLine(game)}</p>
+                </button>
+              ))}
+            </div>
+
+            {selectedGame && !gameIsOver(selectedGame) ? (
               <section className="card mt-4 grid gap-2 p-4">
                 <p className="text-lg font-bold text-jade-deep">{selectedGame.title}</p>
                 <p className="text-muted">
@@ -307,28 +505,283 @@ export function PlayApp() {
                   {selectedGame.address ? ` · ${selectedGame.address}` : ""}
                 </p>
                 {selectedGame.notes ? <p className="text-muted">{selectedGame.notes}</p> : null}
-                <div className="rsvp-row mt-2">
-                  {(["going", "maybe", "cant"] as const).map((status) => (
+                <p className="text-muted">
+                  {selectedGame.visibility === "public"
+                    ? "Public billboard"
+                    : selectedGame.visibility === "open"
+                      ? "Friends"
+                      : "Invite only"}
+                </p>
+                <p className="font-extrabold text-jade">{seatLine(selectedGame)}</p>
+                {selectedGame.createdBy === user.id ? (
+                  <div className="grid grid-cols-4 gap-2">
+                    {[4, 8, 12].map((seats) => (
+                      <button
+                        key={seats}
+                        type="button"
+                        className={selectedGame.maxPlayers === seats ? "soft-btn" : "ghost-btn"}
+                        onClick={async () => {
+                          const updated = await browserApi.updateGame(token, selectedGame.id, {
+                            title: selectedGame.title,
+                            gameDate: selectedGame.gameDate,
+                            gameTime: selectedGame.gameTime,
+                            hostName: selectedGame.hostName,
+                            locationName: selectedGame.locationName,
+                            address: selectedGame.address,
+                            notes: selectedGame.notes,
+                            maxPlayers: seats,
+                            visibility: selectedGame.visibility,
+                          });
+                          setSelectedGame(updated);
+                          await refresh();
+                        }}
+                      >
+                        {seats} seats
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      className={selectedGame.maxPlayers ? "ghost-btn" : "soft-btn"}
+                      onClick={async () => {
+                        const updated = await browserApi.updateGame(token, selectedGame.id, {
+                          title: selectedGame.title,
+                          gameDate: selectedGame.gameDate,
+                          gameTime: selectedGame.gameTime,
+                          hostName: selectedGame.hostName,
+                          locationName: selectedGame.locationName,
+                          address: selectedGame.address,
+                          notes: selectedGame.notes,
+                          maxPlayers: null,
+                          visibility: selectedGame.visibility,
+                        });
+                        setSelectedGame(updated);
+                        await refresh();
+                      }}
+                    >
+                      No limit
+                    </button>
+                  </div>
+                ) : null}
+                <p>Going: {namesFor(selectedGame.invites, "going")}</p>
+                {selectedGame.createdBy !== user.id &&
+                !selectedGame.invites.some((invite) => invite.userId === user.id) ? (
+                  selectedGame.myInviteRequest === "pending" ? (
+                    <p className="font-extrabold text-jade">Invite requested</p>
+                  ) : (
+                  <button
+                    className="primary-btn"
+                    type="button"
+                    onClick={async () => {
+                      setError("");
+                      try {
+                        const updated = await browserApi.requestInvite(token, selectedGame.id);
+                        setSelectedGame(updated);
+                        await refresh();
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : "Could not request an invite.");
+                      }
+                    }}
+                  >
+                    Request invite
+                  </button>
+                  )
+                ) : (
+                <>
+                <div className="rsvp-row mt-2" style={{ gridTemplateColumns: "repeat(2, 1fr)" }}>
+                  {(["going", "maybe", "waitlist", "cant"] as const).map((status) => (
                     <button
                       key={status}
                       type="button"
                       className="soft-btn"
                       onClick={async () => {
-                        const updated = await browserApi.rsvp(token, selectedGame.id, status);
-                        setSelectedGame(updated);
-                        await refresh();
+                        setError("");
+                        try {
+                          const updated = await browserApi.rsvp(token, selectedGame.id, status);
+                          setSelectedGame(updated);
+                          await refresh();
+                        } catch (err) {
+                          setError(err instanceof Error ? err.message : "Could not save that RSVP.");
+                        }
                       }}
                     >
-                      {status === "cant" ? "Can't" : status}
+                      {status === "cant" ? "Can't" : status === "waitlist" ? "Waiting room" : status}
                     </button>
                   ))}
                 </div>
-                {selectedGame.invites.map((invite) => (
-                  <p key={invite.userId} className="text-muted">
-                    {invite.displayName}: {invite.status}
-                  </p>
-                ))}
+                <p>Going: {namesFor(selectedGame.invites, "going")}</p>
+                <p>Maybe: {namesFor(selectedGame.invites, "maybe")}</p>
+                <p>Waiting room: {namesFor(selectedGame.invites, "waitlist")}</p>
+                <p>Can&apos;t: {namesFor(selectedGame.invites, "cant")}</p>
+                <p>Invited: {namesFor(selectedGame.invites, "invited")}</p>
+                {selectedGame.invites.some((invite) => invite.userId === user.id && invite.status === "going") ? (
+                  <button
+                    className="ghost-btn"
+                    type="button"
+                    onClick={async () => {
+                      setError("");
+                      try {
+                        const updated = await browserApi.rsvp(token, selectedGame.id, "cant");
+                        setSelectedGame(updated);
+                        await refresh();
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : "Could not cancel attendance.");
+                      }
+                    }}
+                  >
+                    Cancel attendance
+                  </button>
+                ) : null}
                 {selectedGame.createdBy === user.id ? (
+                  <>
+                    {selectedGame.inviteRequests.map((request) => (
+                      <div key={request.userId} className="flex items-center justify-between gap-2">
+                        <p>
+                          {request.displayName} @{request.username}
+                        </p>
+                        <div className="flex gap-2">
+                          <button
+                            className="soft-btn"
+                            type="button"
+                            onClick={async () => {
+                              const updated = await browserApi.respondInviteRequest(
+                                token,
+                                selectedGame.id,
+                                request.userId,
+                                "approve",
+                              );
+                              setSelectedGame(updated);
+                              await refresh();
+                            }}
+                          >
+                            Approve
+                          </button>
+                          <button
+                            className="ghost-btn"
+                            type="button"
+                            onClick={async () => {
+                              const updated = await browserApi.respondInviteRequest(
+                                token,
+                                selectedGame.id,
+                                request.userId,
+                                "decline",
+                              );
+                              setSelectedGame(updated);
+                              await refresh();
+                            }}
+                          >
+                            Decline
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                    <form
+                      className="mt-2 grid gap-2"
+                      onSubmit={async (event) => {
+                        event.preventDefault();
+                        const winner =
+                          selectedGame.invites.find((invite) => invite.userId === winnerId) ?? {
+                            userId: user.id,
+                            displayName: user.displayName,
+                          };
+                        await browserApi.saveResult(token, selectedGame.id, {
+                          winnerKind: "individual",
+                          winners: [{ friendId: winner.userId, name: winner.displayName }],
+                          notes: "Logged from the test app.",
+                        });
+                        await refresh();
+                        setSelectedGame(null);
+                        setTab("history");
+                      }}
+                    >
+                      <label className="field">
+                        <span>Winner</span>
+                        <select value={winnerId} onChange={(event) => setWinnerId(event.target.value)}>
+                          {selectedGame.invites.map((invite) => (
+                            <option key={invite.userId} value={invite.userId}>
+                              {invite.displayName}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <button className="primary-btn" type="submit">
+                        Log winner
+                      </button>
+                    </form>
+                    <button
+                      className="ghost-btn"
+                      type="button"
+                      onClick={async () => {
+                        await browserApi.endGame(token, selectedGame.id);
+                        await refresh();
+                        setTab("history");
+                      }}
+                    >
+                      Mark night over
+                    </button>
+                  </>
+                ) : null}
+                </>
+                )}
+                <button className="ghost-btn" type="button" onClick={() => setSelectedGame(null)}>
+                  Close
+                </button>
+              </section>
+            ) : null}
+          </section>
+        ) : null}
+
+        {tab === "history" ? (
+          <section className="mt-5">
+            <div className="card grid grid-cols-2 gap-3 p-4">
+              <p>Nights attended: {stats.nightsAttended}</p>
+              <p>Nights logged: {stats.nightsLogged}</p>
+              <p>Games played: {stats.gamesPlayed}</p>
+              <p>Wins: {stats.wins}</p>
+              <p>Losses: {stats.losses}</p>
+              <p>Ties: {stats.ties}</p>
+              <p className="col-span-2 font-extrabold text-jade">Win percentage: {stats.winPercent}%</p>
+            </div>
+            {history.length === 0 ? <p className="mt-4 text-muted">No finished game nights yet.</p> : null}
+            <div className="mt-3 grid gap-3">
+              {history.map((game) => (
+                <button key={game.id} type="button" className="card p-4 text-left" onClick={() => openGame(game)}>
+                  <p className="text-lg font-bold text-jade-deep">{game.title}</p>
+                  <p className="text-muted">{game.gameDate}</p>
+                  <p>
+                    {game.result
+                      ? game.result.winnerKind === "team"
+                        ? `${game.result.teamName} won`
+                        : `${game.result.winners.map((winner) => winner.name).join(" & ")} won`
+                      : "Night over"}
+                  </p>
+                  <p className="text-muted">Attended: {attendedNames(game)}</p>
+                  <p className="font-extrabold text-jade">{seatLine(game)}</p>
+                </button>
+              ))}
+            </div>
+            {selectedGame && gameIsOver(selectedGame) ? (
+              <section className="card mt-4 grid gap-2 p-4">
+                <p className="text-lg font-bold text-jade-deep">{selectedGame.title}</p>
+                <p className="text-muted">{selectedGame.gameDate}</p>
+                <p>Attended: {attendedNames(selectedGame)}</p>
+                <p>Going: {namesFor(selectedGame.invites, "going")}</p>
+                <p>Maybe: {namesFor(selectedGame.invites, "maybe")}</p>
+                <p>Waiting room: {namesFor(selectedGame.invites, "waitlist")}</p>
+                <p>Can&apos;t: {namesFor(selectedGame.invites, "cant")}</p>
+                <p>Invited: {namesFor(selectedGame.invites, "invited")}</p>
+                {selectedGame.playerStats.length ? (
+                  <div className="mt-2 grid gap-1">
+                    {selectedGame.playerStats.map((entry) => (
+                      <p key={entry.userId} className="text-muted">
+                        {entry.displayName}: {entry.gamesPlayed} played, {entry.wins} wins, {entry.losses} losses,{" "}
+                        {entry.ties} ties
+                      </p>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-muted">No personal stats logged yet.</p>
+                )}
+                {selectedGame.createdBy === user.id && !selectedGame.result ? (
                   <form
                     className="mt-2 grid gap-2"
                     onSubmit={async (event) => {
@@ -344,7 +797,6 @@ export function PlayApp() {
                         notes: "Logged from the test app.",
                       });
                       await refresh();
-                      setSelectedGame(null);
                     }}
                   >
                     <label className="field">
@@ -362,26 +814,56 @@ export function PlayApp() {
                     </button>
                   </form>
                 ) : null}
+                {canLogStats ? (
+                  <form
+                    className="mt-2 grid gap-2"
+                    onSubmit={async (event) => {
+                      event.preventDefault();
+                      setError("");
+                      try {
+                        const recorded = Number(wins) + Number(losses) + Number(ties);
+                        const played = gamesPlayed === "" ? recorded : Number(gamesPlayed);
+                        const updated = await browserApi.saveStats(token, selectedGame.id, {
+                          gamesPlayed: played,
+                          wins: Number(wins),
+                          losses: Number(losses),
+                          ties: Number(ties),
+                        });
+                        setSelectedGame(updated);
+                        fillStatsForm(updated);
+                        await refresh();
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : "Could not save those stats.");
+                      }
+                    }}
+                  >
+                    <p className="font-extrabold text-jade-deep">Your stats for this night</p>
+                    <label className="field">
+                      <span>Games played</span>
+                      <input inputMode="numeric" value={gamesPlayed} onChange={(event) => setGamesPlayed(event.target.value)} />
+                    </label>
+                    <label className="field">
+                      <span>Wins</span>
+                      <input inputMode="numeric" value={wins} onChange={(event) => setWins(event.target.value)} />
+                    </label>
+                    <label className="field">
+                      <span>Losses</span>
+                      <input inputMode="numeric" value={losses} onChange={(event) => setLosses(event.target.value)} />
+                    </label>
+                    <label className="field">
+                      <span>Ties</span>
+                      <input inputMode="numeric" value={ties} onChange={(event) => setTies(event.target.value)} />
+                    </label>
+                    <button className="primary-btn" type="submit">
+                      {selectedGame.myStats ? "Update my stats" : "Save my stats"}
+                    </button>
+                  </form>
+                ) : null}
                 <button className="ghost-btn" type="button" onClick={() => setSelectedGame(null)}>
                   Close
                 </button>
               </section>
             ) : null}
-
-            <h2 className="mt-6 text-xl font-bold text-jade-deep">History</h2>
-            <div className="mt-3 grid gap-3">
-              {history.map((game) => (
-                <article key={game.id} className="card p-4">
-                  <p className="text-lg font-bold text-jade-deep">{game.title}</p>
-                  <p className="text-muted">{game.gameDate}</p>
-                  <p>
-                    {game.result?.winnerKind === "team"
-                      ? `${game.result.teamName} won`
-                      : `${game.result?.winners.map((winner) => winner.name).join(" & ")} won`}
-                  </p>
-                </article>
-              ))}
-            </div>
           </section>
         ) : null}
 
@@ -500,18 +982,20 @@ export function PlayApp() {
             </button>
           </section>
         ) : null}
-
       </main>
 
-      <nav className="bottom-nav" style={{ gridTemplateColumns: "repeat(3, 1fr)" }}>
-        {(["games", "friends", "account"] as const).map((item) => (
+      <nav className="bottom-nav">
+        {(["games", "history", "friends", "account"] as const).map((item) => (
           <button
             key={item}
             type="button"
             className={`nav-btn ${tab === item ? "active" : ""}`}
-            onClick={() => setTab(item)}
+            onClick={() => {
+              setTab(item);
+              setSelectedGame(null);
+            }}
           >
-            {item === "games" ? "Games" : item === "friends" ? "Friends" : "Account"}
+            {item === "games" ? "Games" : item === "history" ? "History" : item === "friends" ? "Friends" : "Account"}
           </button>
         ))}
       </nav>
