@@ -1,0 +1,29 @@
+{
+  "expo": {
+    "name": "Majan Night",
+    "slug": "majan-night",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "scheme": "majannight",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.majannight.app"
+    },
+    "android": {
+      "package": "com.majannight.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#1B4D3E",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": ["expo-secure-store"]
+  }
+}
