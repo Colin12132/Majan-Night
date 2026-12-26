@@ -6,6 +6,8 @@ import { notifyUserPush } from "./push";
 import type {
   GameInput,
   GameResult,
+  FriendsLeaderboard,
+  FriendsLeaderboardEntry,
   PersonalStats,
   PlayerNightStats,
   PlayerStatsInput,
@@ -843,6 +845,89 @@ export async function respondGameInviteRequest(
   const updated = await getMyGame(hostId, gameId);
   if (!updated) return { error: "Could not update that invite request.", status: 500 };
   return updated;
+}
+
+function gameIsFinished(game: SocialGame): boolean {
+  return Boolean(game.endedAt || game.result);
+}
+
+function winRateValue(wins: number, gamesPlayed: number): number {
+  return gamesPlayed > 0 ? wins / gamesPlayed : 0;
+}
+
+export async function getFriendsLeaderboard(user: AuthUser): Promise<FriendsLeaderboard> {
+  const [friends, games] = await Promise.all([listFriends(user.id), listMyGames(user.id)]);
+  const finished = games.filter(gameIsFinished);
+  const players = [
+    {
+      id: user.id,
+      username: user.username,
+      displayName: user.displayName,
+      accent: user.accent,
+    },
+    ...friends,
+  ];
+  const totals = new Map(
+    players.map((player) => [
+      player.id,
+      { wins: 0, losses: 0, ties: 0, gamesPlayed: 0, nightsWon: 0 },
+    ]),
+  );
+
+  for (const game of finished) {
+    for (const entry of game.playerStats) {
+      const row = totals.get(entry.userId);
+      if (!row) continue;
+      row.wins += entry.wins;
+      row.losses += entry.losses;
+      row.ties += entry.ties;
+      row.gamesPlayed += entry.gamesPlayed;
+    }
+    const winnerIds = new Set(
+      (game.result?.winners ?? []).map((winner) => winner.friendId).filter((id): id is string => Boolean(id)),
+    );
+    for (const winnerId of winnerIds) {
+      const row = totals.get(winnerId);
+      if (row) row.nightsWon += 1;
+    }
+  }
+
+  const ranked = players
+    .map((player) => {
+      const row = totals.get(player.id) ?? { wins: 0, losses: 0, ties: 0, gamesPlayed: 0, nightsWon: 0 };
+      return {
+        userId: player.id,
+        username: player.username,
+        displayName: player.displayName,
+        accent: player.accent,
+        wins: row.wins,
+        losses: row.losses,
+        ties: row.ties,
+        gamesPlayed: row.gamesPlayed,
+        winRate: row.gamesPlayed > 0 ? Math.round((row.wins / row.gamesPlayed) * 1000) / 10 : null,
+        nightsWon: row.nightsWon,
+        isYou: player.id === user.id,
+      };
+    })
+    .sort((a, b) => {
+      if (b.wins !== a.wins) return b.wins - a.wins;
+      if (b.nightsWon !== a.nightsWon) return b.nightsWon - a.nightsWon;
+      const rateDiff = winRateValue(b.wins, b.gamesPlayed) - winRateValue(a.wins, a.gamesPlayed);
+      if (rateDiff !== 0) return rateDiff;
+      if (b.gamesPlayed !== a.gamesPlayed) return b.gamesPlayed - a.gamesPlayed;
+      return a.displayName.localeCompare(b.displayName, undefined, { sensitivity: "base" });
+    })
+    .map((entry, index) => ({ ...entry, rank: index + 1 }));
+
+  const hasRecordedGames = ranked.some(
+    (entry) => entry.gamesPlayed > 0 || entry.wins > 0 || entry.losses > 0 || entry.ties > 0 || entry.nightsWon > 0,
+  );
+
+  return {
+    entries: ranked satisfies FriendsLeaderboardEntry[],
+    friendCount: friends.length,
+    hasRecordedGames,
+  };
 }
 
 export async function getPersonalStats(userId: string): Promise<PersonalStats> {
