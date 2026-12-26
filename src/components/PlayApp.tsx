@@ -10,6 +10,7 @@ import {
   type AppNotification,
   type User,
 } from "@/lib/browser-api";
+import { applyTheme, readStoredTheme, THEMES, type ThemeId } from "@/lib/theme";
 
 type Tab = "games" | "history" | "friends" | "account";
 type AuthMode = "login" | "register" | "forgot-username" | "forgot-password" | "reset";
@@ -116,6 +117,197 @@ function tableStatus(game: Game): string {
   return `${going} going · need ${4 - remainder} more for a table of 4`;
 }
 
+function formatCardTime(gameTime: string): string {
+  const [hourText, minuteText] = gameTime.split(":");
+  const hour = Number(hourText);
+  const minute = minuteText ?? "00";
+  if (!Number.isFinite(hour)) return gameTime;
+  const suffix = hour >= 12 ? "PM" : "AM";
+  const hour12 = hour % 12 || 12;
+  return `${hour12}:${minute} ${suffix}`;
+}
+
+function dateParts(gameDate: string): { month: string; day: string } {
+  const [year, month, day] = gameDate.split("-").map(Number);
+  const date = new Date(year, (month || 1) - 1, day || 1);
+  return {
+    month: date.toLocaleDateString(undefined, { month: "short" }),
+    day: String(day || 1),
+  };
+}
+
+function seatCopy(game: Game): string {
+  const going = goingCount(game);
+  if (game.maxPlayers) {
+    const open = Math.max(0, game.maxPlayers - going);
+    if (open === 0) return `${going}/${game.maxPlayers} seats · Full`;
+    return `${going}/${game.maxPlayers} seats · ${open} open`;
+  }
+  return tableStatus(game);
+}
+
+function seatStatusLabel(game: Game): { label: string; tone: "open" | "left" | "full" } {
+  const going = goingCount(game);
+  if (game.maxPlayers && going >= game.maxPlayers) return { label: "Full · Waitlist", tone: "full" };
+  if (game.maxPlayers && game.maxPlayers - going === 1) return { label: "1 Seat Left", tone: "left" };
+  return { label: "Open", tone: "open" };
+}
+
+function visibilityLabel(game: Game): { label: string; tone: "public" | "friends" | "invite" } {
+  if (game.visibility === "public") return { label: "Public", tone: "public" };
+  if (game.visibility === "open") return { label: "Friends", tone: "friends" };
+  return { label: "Invite only", tone: "invite" };
+}
+
+function seatTables(game: Game): boolean[][] {
+  const going = goingCount(game);
+  const total = game.maxPlayers ?? Math.max(4, Math.ceil(Math.max(going, 1) / 4) * 4);
+  const shown = Math.min(total, 16);
+  const pips = Array.from({ length: shown }, (_, index) => index < going);
+  const tables: boolean[][] = [];
+  for (let index = 0; index < pips.length; index += 4) {
+    tables.push(pips.slice(index, index + 4));
+  }
+  return tables;
+}
+
+function SeatPips({ game }: { game: Game }) {
+  return (
+    <div className="seat-block">
+      <div className="seat-tables" aria-hidden>
+        {seatTables(game).map((table, tableIndex) => (
+          <div key={tableIndex} className="seat-table">
+            {table.map((filled, seatIndex) => (
+              <span key={seatIndex} className={`seat-pip ${filled ? "filled" : "open"}`} />
+            ))}
+          </div>
+        ))}
+      </div>
+      <p className="seat-copy">{seatCopy(game)}</p>
+    </div>
+  );
+}
+
+function GamePills({ game }: { game: Game }) {
+  const seats = seatStatusLabel(game);
+  const visibility = visibilityLabel(game);
+  return (
+    <div className="pill-row">
+      <span className={`pill pill-${seats.tone}`}>{seats.label}</span>
+      <span className={`pill pill-${visibility.tone}`}>{visibility.label}</span>
+    </div>
+  );
+}
+
+function DateBadge({ game }: { game: Game }) {
+  const parts = dateParts(game.gameDate);
+  return (
+    <div className="date-badge">
+      <span className="month">{parts.month}</span>
+      <span className="day">{parts.day}</span>
+      <span className="time">{formatCardTime(game.gameTime)}</span>
+    </div>
+  );
+}
+
+function EmptyState({ title, detail }: { title: string; detail: string }) {
+  return (
+    <div className="empty-state">
+      <div className="suits" aria-hidden>
+        ♠ ♥ ♦ ♣
+      </div>
+      <p className="font-extrabold">{title}</p>
+      <p>{detail}</p>
+    </div>
+  );
+}
+
+function GameNightCard({ game, onOpen }: { game: Game; onOpen: () => void }) {
+  return (
+    <button type="button" className="card game-card" onClick={onOpen}>
+      <div className="game-card-top">
+        <DateBadge game={game} />
+        <div className="min-w-0 flex-1">
+          <p className="text-lg font-bold text-jade-deep">{game.title}</p>
+          <p className="text-muted">
+            {game.gameDate} · {game.gameTime}
+          </p>
+          <p>
+            {game.hostName} at {game.locationName}
+          </p>
+          <GamePills game={game} />
+        </div>
+      </div>
+      <p className="mt-2 font-extrabold text-jade">Going: {goingPreview(game)}</p>
+      <SeatPips game={game} />
+      <p className="mt-1 text-sm font-extrabold text-jade">{seatLine(game)}</p>
+    </button>
+  );
+}
+
+function NavIcon({ tab }: { tab: Tab }) {
+  if (tab === "games") {
+    return (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
+        <rect x="4" y="3" width="16" height="18" rx="3" />
+        <path d="M8 8h8M8 12h8M8 16h5" />
+      </svg>
+    );
+  }
+  if (tab === "history") {
+    return (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
+        <path d="M8 4h8v3a4 4 0 0 1-8 0V4Z" />
+        <path d="M8 5H5a3 3 0 0 0 3 4M16 5h3a3 3 0 0 1-3 4" />
+        <path d="M12 11v4M9 20h6M10 15h4v5h-4z" />
+      </svg>
+    );
+  }
+  if (tab === "friends") {
+    return (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
+        <circle cx="9" cy="8" r="3" />
+        <circle cx="16" cy="9" r="2.4" />
+        <path d="M3.5 19c.6-3 2.8-4.5 5.5-4.5S14 16 14.5 19" />
+        <path d="M14 14.6c1.8.2 3.4 1.3 4 3.4" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
+      <circle cx="12" cy="8" r="3.2" />
+      <path d="M5 19c.8-3.4 3.4-5 7-5s6.2 1.6 7 5" />
+    </svg>
+  );
+}
+
+function ThemePicker({ theme, onTheme }: { theme: ThemeId; onTheme: (theme: ThemeId) => void }) {
+  return (
+    <div className="theme-picker">
+      <p className="font-extrabold text-jade-deep">Appearance / Table Theme</p>
+      <p className="text-muted">Pick the table look for this phone. It stays after reload.</p>
+      {THEMES.map((option) => (
+        <button
+          key={option.id}
+          type="button"
+          className={`theme-option ${theme === option.id ? "active" : ""}`}
+          onClick={() => onTheme(option.id)}
+        >
+          <span className="theme-swatches" aria-hidden>
+            {option.swatches.map((color) => (
+              <span key={color} className="theme-swatch" style={{ background: color }} />
+            ))}
+          </span>
+          <span>
+            <span className="block font-extrabold">{option.name}</span>
+            <span className="block text-sm text-muted">{option.detail}</span>
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function PlayApp() {
   const [booting, setBooting] = useState(true);
   const [token, setToken] = useState<string | null>(null);
@@ -177,6 +369,7 @@ export function PlayApp() {
     pushInviteUpdates: true,
     pushFriendRequests: true,
   });
+  const [theme, setTheme] = useState<ThemeId>("dark-tabletop");
 
   function selectedWinners(game: Game) {
     const choices = winnerChoices(game).filter((invite) => winnerIds.includes(invite.userId));
@@ -216,6 +409,9 @@ export function PlayApp() {
   }
 
   useEffect(() => {
+    const storedTheme = readStoredTheme();
+    setTheme(storedTheme);
+    applyTheme(storedTheme);
     (async () => {
       try {
         const stored = localStorage.getItem(TOKEN_KEY);
@@ -395,7 +591,7 @@ export function PlayApp() {
   if (booting) {
     return (
       <main className="app-main">
-        <p className="text-muted">Loading Majan Night…</p>
+        <p className="page-muted">Loading Majan Night…</p>
       </main>
     );
   }
@@ -403,14 +599,15 @@ export function PlayApp() {
   if (!user || !token) {
     return (
       <main className="app-main">
-        <p className="text-sm font-extrabold tracking-[0.16em] text-gold-deep uppercase">Your table, your friends</p>
-        <h1 className="font-[family-name:var(--font-fraunces)] text-4xl text-jade-deep">Majan Night</h1>
-        <p className="mt-3 text-muted">Create an account, add friends, and invite them to the games you host.</p>
+        <p className="page-kicker text-sm font-extrabold tracking-[0.16em] uppercase">Your table, your friends</p>
+        <h1 className="page-title font-[family-name:var(--font-fraunces)] text-4xl">Majan Night</h1>
+        <p className="page-muted mt-3">Create an account, add friends, and invite them to the games you host.</p>
+        <div className="auth-panel mt-5 p-4">
         {authMode === "login" || authMode === "register" ? (
-          <div className="mt-5 grid grid-cols-2 gap-2 rounded-2xl bg-[#efe6d4] p-1">
+          <div className="segment">
             <button
               type="button"
-              className={`min-h-11 rounded-xl font-extrabold ${authMode === "login" ? "bg-white" : ""}`}
+              className={authMode === "login" ? "active" : ""}
               onClick={() => {
                 setAuthMode("login");
                 setError("");
@@ -423,7 +620,7 @@ export function PlayApp() {
             </button>
             <button
               type="button"
-              className={`min-h-11 rounded-xl font-extrabold ${authMode === "register" ? "bg-white" : ""}`}
+              className={authMode === "register" ? "active" : ""}
               onClick={() => {
                 setAuthMode("register");
                 setError("");
@@ -436,7 +633,7 @@ export function PlayApp() {
             </button>
           </div>
         ) : (
-          <p className="mt-5 text-lg font-bold text-jade-deep">
+          <p className="text-lg font-bold text-jade-deep">
             {authMode === "forgot-username"
               ? "Forgot username"
               : authMode === "forgot-password"
@@ -506,8 +703,8 @@ export function PlayApp() {
               <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} />
             </label>
           ) : null}
-          {error ? <p className="font-extrabold text-[#8a4b3a]">{error}</p> : null}
-          {notice ? <p className="font-extrabold text-jade-deep">{notice}</p> : null}
+          {error ? <p className="error-text">{error}</p> : null}
+          {notice ? <p className="notice-text">{notice}</p> : null}
           <button className="primary-btn" type="submit">
             {authMode === "register"
               ? "Create account"
@@ -564,6 +761,7 @@ export function PlayApp() {
             Back to sign in
           </button>
         ) : null}
+        </div>
       </main>
     );
   }
@@ -577,9 +775,9 @@ export function PlayApp() {
   return (
     <div className="app-shell">
       <main className="app-main">
-        <p className="text-sm font-extrabold tracking-[0.16em] text-gold-deep uppercase">Signed in as {user.displayName}</p>
-        <h1 className="font-[family-name:var(--font-fraunces)] text-4xl text-jade-deep">Majan Night</h1>
-        {error ? <p className="mt-3 font-extrabold text-[#8a4b3a]">{error}</p> : null}
+        <p className="page-kicker text-sm font-extrabold tracking-[0.16em] uppercase">Signed in as {user.displayName}</p>
+        <h1 className="page-title font-[family-name:var(--font-fraunces)] text-4xl">Majan Night</h1>
+        {error ? <p className="error-text mt-3">{error}</p> : null}
         {alerts.map((alert) => (
           <div key={alert.id} className="card mt-3 grid gap-2 p-3">
             <button
@@ -745,41 +943,23 @@ export function PlayApp() {
               </form>
             ) : null}
 
-            <h2 className="mt-6 text-xl font-bold text-jade-deep">Billboard</h2>
-            {billboard.length === 0 ? <p className="mt-2 text-muted">No public game nights right now.</p> : null}
+            <h2 className="page-heading mt-6 text-xl font-bold">Billboard</h2>
+            {billboard.length === 0 ? (
+              <EmptyState title="No public nights on the board" detail="Public billboard games will show up here." />
+            ) : null}
             <div className="mt-3 grid gap-3">
               {billboard.map((game) => (
-                <button key={game.id} type="button" className="card p-4 text-left" onClick={() => openGame(game)}>
-                  <p className="text-lg font-bold text-jade-deep">{game.title}</p>
-                  <p className="text-muted">
-                    {game.gameDate} · {game.gameTime}
-                  </p>
-                  <p>
-                    {game.hostName} at {game.locationName}
-                  </p>
-                  <p className="font-extrabold text-jade">Going: {goingPreview(game)}</p>
-                  <p className="font-extrabold text-jade">{seatLine(game)}</p>
-                </button>
+                <GameNightCard key={game.id} game={game} onOpen={() => openGame(game)} />
               ))}
             </div>
 
-            <h2 className="mt-6 text-xl font-bold text-jade-deep">Upcoming</h2>
+            <h2 className="page-heading mt-6 text-xl font-bold">Upcoming</h2>
             {myUpcoming.length === 0 ? (
-              <p className="mt-2 text-muted">No upcoming games yet. Host one and invite friends.</p>
+              <EmptyState title="No upcoming games yet" detail="Host one and invite friends to fill the table." />
             ) : null}
             <div className="mt-3 grid gap-3">
               {myUpcoming.map((game) => (
-                <button key={game.id} type="button" className="card p-4 text-left" onClick={() => openGame(game)}>
-                  <p className="text-lg font-bold text-jade-deep">{game.title}</p>
-                  <p className="text-muted">
-                    {game.gameDate} · {game.gameTime}
-                  </p>
-                  <p>
-                    {game.hostName} at {game.locationName}
-                  </p>
-                  <p className="font-extrabold text-jade">Going: {goingPreview(game)}</p>
-                  <p className="font-extrabold text-jade">{seatLine(game)}</p>
-                </button>
+                <GameNightCard key={game.id} game={game} onOpen={() => openGame(game)} />
               ))}
             </div>
 
@@ -801,6 +981,8 @@ export function PlayApp() {
                       ? "Friends"
                       : "Invite only"}
                 </p>
+                <GamePills game={selectedGame} />
+                <SeatPips game={selectedGame} />
                 <p className="font-extrabold text-jade">{seatLine(selectedGame)}</p>
                 {selectedGame.createdBy === user.id ? (
                   editing ? (
@@ -895,7 +1077,7 @@ export function PlayApp() {
                           />
                         </label>
                       ) : null}
-                      {error ? <p className="font-extrabold text-[#8a4b3a]">{error}</p> : null}
+                      {error ? <p className="error-text">{error}</p> : null}
                       <button className="primary-btn" type="submit">
                         Save changes
                       </button>
@@ -1086,35 +1268,76 @@ export function PlayApp() {
 
         {tab === "history" ? (
           <section className="mt-5">
-            <div className="card grid grid-cols-2 gap-3 p-4">
-              <p>Nights attended: {stats.nightsAttended}</p>
-              <p>Nights logged: {stats.nightsLogged}</p>
-              <p>Games played: {stats.gamesPlayed}</p>
-              <p>Wins: {stats.wins}</p>
-              <p>Losses: {stats.losses}</p>
-              <p>Ties: {stats.ties}</p>
-              <p className="col-span-2 font-extrabold text-jade">Win percentage: {stats.winPercent}%</p>
+            <div className="card p-4">
+              <p className="text-lg font-bold text-jade-deep">Your table record</p>
+              <div className="stat-grid mt-3">
+                <div className="stat-pill">
+                  <span className="label">Nights attended</span>
+                  <span className="value">{stats.nightsAttended}</span>
+                </div>
+                <div className="stat-pill">
+                  <span className="label">Nights logged</span>
+                  <span className="value">{stats.nightsLogged}</span>
+                </div>
+                <div className="stat-pill">
+                  <span className="label">Games played</span>
+                  <span className="value">{stats.gamesPlayed}</span>
+                </div>
+                <div className="stat-pill gold">
+                  <span className="label">Wins</span>
+                  <span className="value">{stats.wins}</span>
+                </div>
+                <div className="stat-pill">
+                  <span className="label">Losses</span>
+                  <span className="value">{stats.losses}</span>
+                </div>
+                <div className="stat-pill">
+                  <span className="label">Ties</span>
+                  <span className="value">{stats.ties}</span>
+                </div>
+              </div>
+              <p className="mt-3 font-extrabold text-jade">Win percentage: {stats.winPercent}%</p>
             </div>
-            {history.length === 0 ? <p className="mt-4 text-muted">No finished game nights yet.</p> : null}
+            {history.length === 0 ? (
+              <EmptyState title="No finished game nights yet" detail="Log winners after a night and the recap will land here." />
+            ) : null}
             <div className="mt-3 grid gap-3">
-              {history.map((game) => (
-                <button key={game.id} type="button" className="card p-4 text-left" onClick={() => openGame(game)}>
-                  <p className="text-lg font-bold text-jade-deep">{game.title}</p>
-                  <p className="text-muted">{game.gameDate}</p>
-                  {nightRecapLines(game).map((line) => (
-                    <p key={line} className="text-muted">
-                      {line}
-                    </p>
-                  ))}
-                  <p className="text-muted">Attended: {attendedNames(game)}</p>
-                  <p className="font-extrabold text-jade">{seatLine(game)}</p>
-                </button>
-              ))}
+              {history.map((game) => {
+                const gamesLogged = nightGamesLogged(game);
+                return (
+                  <button key={game.id} type="button" className="card game-card" onClick={() => openGame(game)}>
+                    <div className="game-card-top">
+                      <DateBadge game={game} />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-lg font-bold text-jade-deep">{game.title}</p>
+                        <p className="text-muted">{game.gameDate}</p>
+                        <div className="winner-ribbon">🏆 {winnerLine(game)}</div>
+                      </div>
+                    </div>
+                    <div className="pill-row">
+                      <span className="pill pill-open">{gamesLogged === null ? "No games logged yet" : `${gamesLogged} game${gamesLogged === 1 ? "" : "s"} logged`}</span>
+                      {game.playerStats.slice(0, 3).map((entry) => (
+                        <span key={entry.userId} className="pill pill-friends">
+                          {entry.displayName}: {entry.wins}W {entry.losses}L {entry.ties}T
+                        </span>
+                      ))}
+                    </div>
+                    {nightRecapLines(game).map((line) => (
+                      <p key={line} className="mt-1 text-muted">
+                        {line}
+                      </p>
+                    ))}
+                    <p className="text-muted">Attended: {attendedNames(game)}</p>
+                    <p className="font-extrabold text-jade">{seatLine(game)}</p>
+                  </button>
+                );
+              })}
             </div>
             {selectedGame && gameIsOver(selectedGame) ? (
               <section className="card mt-4 grid gap-2 p-4">
                 <p className="text-lg font-bold text-jade-deep">{selectedGame.title}</p>
                 <p className="text-muted">{selectedGame.gameDate}</p>
+                <div className="winner-ribbon">🏆 {winnerLine(selectedGame)}</div>
                 {nightRecapLines(selectedGame).map((line) => (
                   <p key={line}>{line}</p>
                 ))}
@@ -1268,27 +1491,29 @@ export function PlayApp() {
 
         {tab === "friends" ? (
           <section className="mt-5">
-            <label className="field">
-              <span>Search username</span>
-              <input
-                autoCapitalize="none"
-                value={friendQuery}
-                onChange={async (event) => {
-                  const value = event.target.value;
-                  setFriendQuery(value);
-                  if (value.trim().length < 2) {
-                    setSearchHits([]);
-                    return;
-                  }
-                  try {
-                    const result = await browserApi.searchUsers(token, value.trim());
-                    setSearchHits(result.users);
-                  } catch (err) {
-                    setError(err instanceof Error ? err.message : "Search failed.");
-                  }
-                }}
-              />
-            </label>
+            <div className="card p-4">
+              <label className="field">
+                <span>Search username</span>
+                <input
+                  autoCapitalize="none"
+                  value={friendQuery}
+                  onChange={async (event) => {
+                    const value = event.target.value;
+                    setFriendQuery(value);
+                    if (value.trim().length < 2) {
+                      setSearchHits([]);
+                      return;
+                    }
+                    try {
+                      const result = await browserApi.searchUsers(token, value.trim());
+                      setSearchHits(result.users);
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : "Search failed.");
+                    }
+                  }}
+                />
+              </label>
+            </div>
             <div className="mt-3 grid gap-2">
               {searchHits.map((hit) => (
                 <div key={hit.id} className="flex min-h-14 items-center justify-between rounded-2xl border border-line bg-paper px-3">
@@ -1316,7 +1541,8 @@ export function PlayApp() {
               ))}
             </div>
 
-            <h2 className="mt-6 text-xl font-bold text-jade-deep">Requests</h2>
+            <h2 className="page-heading mt-6 text-xl font-bold">Requests</h2>
+            {requests.length === 0 ? <EmptyState title="No friend requests" detail="Incoming and outgoing requests will show here." /> : null}
             <div className="mt-3 grid gap-2">
               {requests.map((request) => (
                 <div key={request.id} className="flex min-h-14 items-center justify-between gap-2 rounded-2xl border border-line bg-paper px-3">
@@ -1356,7 +1582,8 @@ export function PlayApp() {
               ))}
             </div>
 
-            <h2 className="mt-6 text-xl font-bold text-jade-deep">Friends</h2>
+            <h2 className="page-heading mt-6 text-xl font-bold">Friends</h2>
+            {friends.length === 0 ? <EmptyState title="No friends yet" detail="Search a username above and send a request." /> : null}
             <div className="mt-3 grid gap-2">
               {friends.map((friend) => (
                 <div key={friend.id} className="rounded-2xl border border-line bg-paper px-3 py-3">
@@ -1370,7 +1597,14 @@ export function PlayApp() {
 
         {tab === "account" ? (
           <section className="card mt-5 p-4">
-            <p className="text-lg font-bold text-jade-deep">{user.displayName}</p>
+            <ThemePicker
+              theme={theme}
+              onTheme={(next) => {
+                setTheme(next);
+                applyTheme(next);
+              }}
+            />
+            <p className="mt-5 text-lg font-bold text-jade-deep">{user.displayName}</p>
             <p className="text-muted">@{user.username}</p>
             <p className="mt-2 text-muted">{user.email ? `Email: ${user.email}` : "No email on this account yet."}</p>
             {emailConfigured === false ? (
@@ -1637,8 +1871,8 @@ export function PlayApp() {
                 Friend requests
               </label>
             </div>
-            {error ? <p className="mt-3 font-extrabold text-[#8a4b3a]">{error}</p> : null}
-            {notice ? <p className="mt-3 font-extrabold text-jade-deep">{notice}</p> : null}
+            {error ? <p className="error-text mt-3">{error}</p> : null}
+            {notice ? <p className="notice-text mt-3">{notice}</p> : null}
             <p className="mt-3 text-muted">
               Only you and the friends you invite can see a game you host. Sign out and create a second account on this
               phone to test invites and RSVPs.
@@ -1656,11 +1890,13 @@ export function PlayApp() {
             key={item}
             type="button"
             className={`nav-btn ${tab === item ? "active" : ""}`}
+            aria-current={tab === item ? "page" : undefined}
             onClick={() => {
               setTab(item);
               setSelectedGame(null);
             }}
           >
+            <NavIcon tab={item} />
             {item === "games" ? "Games" : item === "history" ? "History" : item === "friends" ? "Friends" : "Account"}
           </button>
         ))}
