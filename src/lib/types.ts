@@ -114,3 +114,24 @@ export type PersonalStats = {
   ties: number;
   winPercent: number;
 };
+
+export type FriendsLeaderboardEntry = {
+  rank: number;
+  userId: string;
+  username: string;
+  displayName: string;
+  accent: string;
+  wins: number;
+  losses: number;
+  ties: number;
+  gamesPlayed: number;
+  winRate: number | null;
+  nightsWon: number;
+  isYou: boolean;
+};
+
+export type FriendsLeaderboard = {
+  entries: FriendsLeaderboardEntry[];
+  friendCount: number;
+  hasRecordedGames: boolean;
+};

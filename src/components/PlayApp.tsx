@@ -9,6 +9,8 @@ import {
   type PersonalStats,
   type AppNotification,
   type User,
+  type FriendsLeaderboard,
+  type FriendsLeaderboardEntry,
 } from "@/lib/browser-api";
 import { applyTheme, readStoredTheme, THEMES, type ThemeId } from "@/lib/theme";
 
@@ -281,6 +283,110 @@ function NavIcon({ tab }: { tab: Tab }) {
   );
 }
 
+function MedalIcon({ place }: { place: 1 | 2 | 3 }) {
+  const fill = place === 1 ? "var(--medal-gold-line)" : place === 2 ? "var(--medal-silver-line)" : "var(--medal-bronze-line)";
+  return (
+    <svg className="medal" viewBox="0 0 24 24" aria-hidden>
+      <path d="M8 3h3l1 4-3 2-1-6Zm5 0h3l-1 6-3-2 1-4Z" fill={fill} opacity="0.85" />
+      <circle cx="12" cy="15" r="6" fill={fill} />
+      <circle cx="12" cy="15" r="3.2" fill="none" stroke="currentColor" strokeWidth="1.4" />
+    </svg>
+  );
+}
+
+function TrophyIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
+      <path d="M8 4h8v3a4 4 0 0 1-8 0V4Z" />
+      <path d="M8 5H5a3 3 0 0 0 3 4M16 5h3a3 3 0 0 1-3 4" />
+      <path d="M12 11v4M9 20h6M10 15h4v5h-4z" />
+    </svg>
+  );
+}
+
+function winRateLabel(entry: FriendsLeaderboardEntry): string {
+  return entry.winRate === null ? "No games yet" : `${entry.winRate}% win rate`;
+}
+
+function LeaderboardPanel({ board }: { board: FriendsLeaderboard }) {
+  if (board.friendCount === 0) {
+    return (
+      <EmptyState
+        title="Add friends to start a leaderboard"
+        detail="Your Friends Leaderboard ranks you with accepted friends after game nights."
+      />
+    );
+  }
+  if (!board.hasRecordedGames) {
+    return (
+      <EmptyState
+        title="No recorded games yet"
+        detail="Log stats after a game night and the medals will show up here."
+      />
+    );
+  }
+
+  const podium = board.entries.slice(0, 3);
+  const rest = board.entries.slice(3);
+  const podiumOrder = [podium[1], podium[0], podium[2]].filter(Boolean);
+
+  return (
+    <div className="grid gap-3">
+      <div className="podium">
+        {podiumOrder.map((entry) => {
+          const place = entry.rank as 1 | 2 | 3;
+          const tone = place === 1 ? "gold" : place === 2 ? "silver" : "bronze";
+          return (
+            <article key={entry.userId} className={`podium-card ${tone}`}>
+              <MedalIcon place={place} />
+              <div className="place">
+                #{place} {place === 1 ? "Gold" : place === 2 ? "Silver" : "Bronze"}
+              </div>
+              <div className="name">
+                {entry.displayName}
+                {entry.isYou ? <span className="you-badge">You</span> : null}
+              </div>
+              <div className="meta">@{entry.username}</div>
+              <div className="meta">
+                {entry.wins}W {entry.losses}L {entry.ties}T
+              </div>
+              <div className="meta">{winRateLabel(entry)}</div>
+              <div className="trophy-count meta">
+                <TrophyIcon />
+                {entry.nightsWon} night{entry.nightsWon === 1 ? "" : "s"} won
+              </div>
+            </article>
+          );
+        })}
+      </div>
+      {rest.length ? (
+        <div className="rank-list">
+          {rest.map((entry) => (
+            <article key={entry.userId} className="rank-row">
+              <div className="rank-num">#{entry.rank}</div>
+              <div className="min-w-0">
+                <div className="name">
+                  {entry.displayName}
+                  {entry.isYou ? <span className="you-badge">You</span> : null}
+                </div>
+                <div className="meta text-muted">@{entry.username}</div>
+                <div className="meta text-muted">
+                  {entry.gamesPlayed} played · {entry.wins}W {entry.losses}L {entry.ties}T
+                </div>
+                <div className="meta text-muted">{winRateLabel(entry)}</div>
+              </div>
+              <div className="trophy-count">
+                <TrophyIcon />
+                {entry.nightsWon}
+              </div>
+            </article>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function ThemePicker({ theme, onTheme }: { theme: ThemeId; onTheme: (theme: ThemeId) => void }) {
   return (
     <div className="theme-picker">
@@ -370,6 +476,12 @@ export function PlayApp() {
     pushFriendRequests: true,
   });
   const [theme, setTheme] = useState<ThemeId>("dark-tabletop");
+  const [historyView, setHistoryView] = useState<"history" | "leaderboard">("history");
+  const [leaderboard, setLeaderboard] = useState<FriendsLeaderboard>({
+    entries: [],
+    friendCount: 0,
+    hasRecordedGames: false,
+  });
 
   function selectedWinners(game: Game) {
     const choices = winnerChoices(game).filter((invite) => winnerIds.includes(invite.userId));
@@ -390,17 +502,19 @@ export function PlayApp() {
 
   async function refresh(nextToken = token) {
     if (!nextToken) return;
-    const [gameData, friendData, statsData, alertData] = await Promise.all([
+    const [gameData, friendData, statsData, alertData, leaderboardData] = await Promise.all([
       browserApi.games(nextToken),
       browserApi.friends(nextToken),
       browserApi.stats(nextToken),
       browserApi.notifications(nextToken),
+      browserApi.leaderboard(nextToken),
     ]);
     setGames(gameData.games);
     setFriends(friendData.friends);
     setRequests(friendData.requests);
     setStats(statsData.stats);
     setAlerts(alertData.notifications);
+    setLeaderboard(leaderboardData.leaderboard);
     const status = await browserApi.emailStatus().catch(() => null);
     if (status) setEmailConfigured(status.emailConfigured);
     setSelectedGame((current) =>
@@ -530,6 +644,8 @@ export function PlayApp() {
     setUser(null);
     setGames([]);
     setStats(EMPTY_STATS);
+    setLeaderboard({ entries: [], friendCount: 0, hasRecordedGames: false });
+    setHistoryView("history");
     setAlerts([]);
     setFriends([]);
     setRequests([]);
@@ -1268,7 +1384,29 @@ export function PlayApp() {
 
         {tab === "history" ? (
           <section className="mt-5">
-            <div className="card p-4">
+            <div className="history-toggle">
+              <button
+                type="button"
+                className={historyView === "history" ? "active" : ""}
+                onClick={() => setHistoryView("history")}
+              >
+                Game History
+              </button>
+              <button
+                type="button"
+                className={historyView === "leaderboard" ? "active" : ""}
+                onClick={() => setHistoryView("leaderboard")}
+              >
+                Leaderboard
+              </button>
+            </div>
+            {historyView === "leaderboard" ? (
+              <div className="mt-4">
+                <LeaderboardPanel board={leaderboard} />
+              </div>
+            ) : (
+              <>
+            <div className="card mt-4 p-4">
               <p className="text-lg font-bold text-jade-deep">Your table record</p>
               <div className="stat-grid mt-3">
                 <div className="stat-pill">
@@ -1486,6 +1624,8 @@ export function PlayApp() {
                 </button>
               </section>
             ) : null}
+              </>
+            )}
           </section>
         ) : null}
 

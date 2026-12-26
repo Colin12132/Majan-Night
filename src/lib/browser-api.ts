@@ -44,6 +44,27 @@ export type PersonalStats = {
   winPercent: number;
 };
 
+export type FriendsLeaderboardEntry = {
+  rank: number;
+  userId: string;
+  username: string;
+  displayName: string;
+  accent: string;
+  wins: number;
+  losses: number;
+  ties: number;
+  gamesPlayed: number;
+  winRate: number | null;
+  nightsWon: number;
+  isYou: boolean;
+};
+
+export type FriendsLeaderboard = {
+  entries: FriendsLeaderboardEntry[];
+  friendCount: number;
+  hasRecordedGames: boolean;
+};
+
 export type AppNotification = {
   id: string;
   gameId: string;
@@ -144,6 +165,7 @@ export const browserApi = {
     }),
   games: (token: string) => request<{ games: Game[] }>("/api/me/games", token),
   stats: (token: string) => request<{ stats: PersonalStats }>("/api/me/stats", token),
+  leaderboard: (token: string) => request<{ leaderboard: FriendsLeaderboard }>("/api/me/leaderboard", token),
   notifications: (token: string) => request<{ notifications: AppNotification[] }>("/api/me/notifications", token),
   dismissNotification: (token: string, id: string) =>
     request<{ ok: boolean }>(`/api/me/notifications/${id}`, token, { method: "POST" }),

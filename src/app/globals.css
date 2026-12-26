@@ -56,6 +56,17 @@
   --empty-bg: #1c232c;
   --focus: #e0b85a;
   --felt: #16382c;
+  --medal-gold-bg: #3a3018;
+  --medal-gold-ink: #f6d98a;
+  --medal-gold-line: #e0b85a;
+  --medal-silver-bg: #2a3138;
+  --medal-silver-ink: #e4ebf0;
+  --medal-silver-line: #b7c2cb;
+  --medal-bronze-bg: #3a2a22;
+  --medal-bronze-ink: #f0c2a4;
+  --medal-bronze-line: #d08962;
+  --you-bg: #1d3a31;
+  --you-ink: #b7f0d4;
 }
 
 [data-theme="table-felt"] {
@@ -113,6 +124,17 @@
   --empty-bg: #fbf6ec;
   --focus: #c4a35a;
   --felt: #0c3326;
+  --medal-gold-bg: #f4ead3;
+  --medal-gold-ink: #7a5c24;
+  --medal-gold-line: #c4a35a;
+  --medal-silver-bg: #e8edf0;
+  --medal-silver-ink: #3d4a52;
+  --medal-silver-line: #8a969e;
+  --medal-bronze-bg: #f3e0d2;
+  --medal-bronze-ink: #8a4b2c;
+  --medal-bronze-line: #c4845a;
+  --you-bg: #dce8e1;
+  --you-ink: #12382d;
 }
 
 [data-theme="cream-jade"] {
@@ -170,6 +192,17 @@
   --empty-bg: #fffdf8;
   --focus: #1f6b56;
   --felt: #1f6b56;
+  --medal-gold-bg: #f6e6d8;
+  --medal-gold-ink: #9a4e2c;
+  --medal-gold-line: #c4784a;
+  --medal-silver-bg: #e8edf0;
+  --medal-silver-ink: #3d4a52;
+  --medal-silver-line: #8a969e;
+  --medal-bronze-bg: #f3e0d2;
+  --medal-bronze-ink: #8a4b2c;
+  --medal-bronze-line: #c4845a;
+  --you-bg: #dceee6;
+  --you-ink: #16483a;
 }
 
 @theme inline {
@@ -573,7 +606,7 @@ button {
 }
 
 .empty-state .suits {
-  color: var(--gold);
+  color: var(--gold-deep);
   letter-spacing: 0.18em;
   font-size: 13px;
 }
@@ -609,6 +642,158 @@ button {
 .segment button.active {
   background: var(--segment-active);
   color: var(--jade-deep);
+}
+
+.history-toggle {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 4px;
+  border-radius: 16px;
+  background: var(--segment-bg);
+}
+
+.history-toggle button {
+  min-width: 0;
+  min-height: 44px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--muted-bg);
+  font-weight: 800;
+}
+
+[data-theme="cream-jade"] .history-toggle button {
+  color: var(--muted);
+}
+
+.history-toggle button.active {
+  background: var(--segment-active);
+  color: var(--jade-deep);
+}
+
+[data-theme="table-felt"] .history-toggle button.active {
+  color: #12382d;
+}
+
+.podium {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  align-items: end;
+}
+
+.podium-card,
+.rank-row {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  color: var(--ink);
+  box-shadow: var(--shadow);
+}
+
+.podium-card {
+  min-width: 0;
+  padding: 12px 8px 14px;
+  text-align: center;
+}
+
+.podium-card.gold {
+  border-color: var(--medal-gold-line);
+  background: var(--medal-gold-bg);
+  color: var(--medal-gold-ink);
+  min-height: 168px;
+}
+
+.podium-card.silver {
+  border-color: var(--medal-silver-line);
+  background: var(--medal-silver-bg);
+  color: var(--medal-silver-ink);
+  min-height: 148px;
+}
+
+.podium-card.bronze {
+  border-color: var(--medal-bronze-line);
+  background: var(--medal-bronze-bg);
+  color: var(--medal-bronze-ink);
+  min-height: 136px;
+}
+
+.podium-card .medal,
+.rank-row .medal {
+  width: 28px;
+  height: 28px;
+  margin: 0 auto;
+}
+
+.podium-card .place {
+  margin-top: 6px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.podium-card .name,
+.rank-row .name {
+  margin-top: 4px;
+  font-weight: 800;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.podium-card .meta,
+.rank-row .meta {
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.rank-list {
+  display: grid;
+  gap: 8px;
+}
+
+.rank-row {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+  padding: 12px;
+}
+
+.rank-row .rank-num {
+  font-family: var(--font-fraunces), serif;
+  font-size: 22px;
+  color: var(--jade-deep);
+}
+
+.you-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  margin-left: 6px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--you-bg);
+  color: var(--you-ink);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.trophy-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 800;
+}
+
+.trophy-count svg {
+  width: 16px;
+  height: 16px;
 }
 
 [data-theme="table-felt"] .segment button.active {
