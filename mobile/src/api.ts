@@ -33,6 +33,8 @@ export const api = {
   stats: (token: string) => request<{ stats: PersonalStats }>("/api/me/stats", token),
   createGame: (token: string, body: Record<string, unknown>) =>
     request<Game>("/api/me/games", token, { method: "POST", body: JSON.stringify(body) }),
+  updateGame: (token: string, gameId: string, body: Record<string, unknown>) =>
+    request<Game>(`/api/me/games/${gameId}`, token, { method: "PATCH", body: JSON.stringify(body) }),
   rsvp: (token: string, gameId: string, status: string) =>
     request<Game>(`/api/me/games/${gameId}/rsvp`, token, { method: "POST", body: JSON.stringify({ status }) }),
   invite: (token: string, gameId: string, inviteUserIds: string[]) =>

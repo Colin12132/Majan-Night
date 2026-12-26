@@ -28,7 +28,7 @@ export async function PATCH(request: Request, ctx: Ctx) {
   const parsed = parseGameInput(await readJson(request));
   if (typeof parsed === "string") return fail(parsed);
   const game = await updateOwnedGame(user.id, id, parsed);
-  if (!game) return fail("Only the host can edit this game night.", 403);
+  if ("error" in game) return fail(game.error, game.status);
   return json(game);
 }
 

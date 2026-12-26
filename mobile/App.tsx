@@ -66,6 +66,15 @@ export default function App() {
   const [wins, setWins] = useState("0");
   const [losses, setLosses] = useState("0");
   const [ties, setTies] = useState("0");
+  const [editing, setEditing] = useState(false);
+  const [editTitle, setEditTitle] = useState("");
+  const [editDate, setEditDate] = useState("");
+  const [editTime, setEditTime] = useState("");
+  const [editLocation, setEditLocation] = useState("");
+  const [editAddress, setEditAddress] = useState("");
+  const [editNotes, setEditNotes] = useState("");
+  const [editSeats, setEditSeats] = useState("");
+  const [editVisibility, setEditVisibility] = useState<"public" | "open" | "invite">("public");
 
   async function refresh(nextToken = token) {
     if (!nextToken) return;
@@ -416,6 +425,74 @@ export default function App() {
               {selectedGame.address ? ` · ${selectedGame.address}` : ""}
             </Text>
             {selectedGame.notes ? <Text style={styles.muted}>{selectedGame.notes}</Text> : null}
+            {selectedGame.createdBy === user.id ? (
+              editing ? (
+                <View>
+                  <TextInput style={styles.input} placeholder="Title" value={editTitle} onChangeText={setEditTitle} />
+                  <TextInput style={styles.input} placeholder="Date" value={editDate} onChangeText={setEditDate} />
+                  <TextInput style={styles.input} placeholder="Time" value={editTime} onChangeText={setEditTime} />
+                  <TextInput style={styles.input} placeholder="Location" value={editLocation} onChangeText={setEditLocation} />
+                  <TextInput style={styles.input} placeholder="Address" value={editAddress} onChangeText={setEditAddress} />
+                  <TextInput style={styles.input} placeholder="Notes" value={editNotes} onChangeText={setEditNotes} />
+                  <TextInput style={styles.input} placeholder="Seats, blank for no limit" value={editSeats} onChangeText={setEditSeats} />
+                  <View style={styles.rsvpRow}>
+                    {(["public", "open", "invite"] as const).map((choice) => (
+                      <Pressable key={choice} style={styles.smallBtn} onPress={() => setEditVisibility(choice)}>
+                        <Text style={styles.smallBtnText}>
+                          {editVisibility === choice ? "✓ " : ""}
+                          {choice === "public" ? "Public" : choice === "open" ? "Friends" : "Invite only"}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                  <Pressable
+                    style={styles.primary}
+                    onPress={async () => {
+                      try {
+                        const updated = await api.updateGame(token, selectedGame.id, {
+                          title: editTitle,
+                          gameDate: editDate,
+                          gameTime: editTime,
+                          hostName: selectedGame.hostName,
+                          locationName: editLocation,
+                          address: editAddress,
+                          notes: editNotes,
+                          maxPlayers: editSeats.trim() ? Number(editSeats) : null,
+                          visibility: editVisibility,
+                        });
+                        setSelectedGame(updated);
+                        setEditing(false);
+                        await refresh();
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : "Could not save those changes.");
+                      }
+                    }}
+                  >
+                    <Text style={styles.primaryText}>Save changes</Text>
+                  </Pressable>
+                  <Pressable style={styles.secondary} onPress={() => setEditing(false)}>
+                    <Text>Cancel edit</Text>
+                  </Pressable>
+                </View>
+              ) : (
+                <Pressable
+                  style={styles.secondary}
+                  onPress={() => {
+                    setEditing(true);
+                    setEditTitle(selectedGame.title);
+                    setEditDate(selectedGame.gameDate);
+                    setEditTime(selectedGame.gameTime);
+                    setEditLocation(selectedGame.locationName);
+                    setEditAddress(selectedGame.address);
+                    setEditNotes(selectedGame.notes);
+                    setEditSeats(selectedGame.maxPlayers ? String(selectedGame.maxPlayers) : "");
+                    setEditVisibility(selectedGame.visibility);
+                  }}
+                >
+                  <Text>Edit</Text>
+                </Pressable>
+              )
+            ) : null}
             <View style={styles.rsvpRow}>
               {(["going", "maybe", "waitlist", "cant"] as const).map((status) => (
                 <Pressable

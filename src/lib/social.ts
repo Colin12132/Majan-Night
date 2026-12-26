@@ -453,11 +453,35 @@ export async function createOwnedGame(user: AuthUser, input: GameInput, inviteUs
   return game;
 }
 
-export async function updateOwnedGame(userId: string, gameId: string, input: GameInput): Promise<SocialGame | null> {
+export async function updateOwnedGame(
+  userId: string,
+  gameId: string,
+  input: GameInput,
+): Promise<SocialGame | { error: string; status: number }> {
+  const existing = await sql<{ id: string; created_by: string; max_players: number | null; title: string }>(
+    "select id, created_by, max_players, title from games where id = $1",
+    [gameId],
+  );
+  if (!existing[0]) return { error: "That game night was not found.", status: 404 };
+  if (existing[0].created_by !== userId) return { error: "Only the host can edit this game night.", status: 403 };
+
+  const goingRows = await sql<{ count: string | number }>(
+    "select count(*) as count from game_invites where game_id = $1 and status = 'going'",
+    [gameId],
+  );
+  const going = Number(goingRows[0]?.count ?? 0);
+  const nextMax = input.maxPlayers ?? null;
+  if (nextMax && going > nextMax) {
+    return {
+      error: `This night already has ${going} going. Raise the seat limit or keep it at ${going} or more.`,
+      status: 400,
+    };
+  }
+
   const updated = await sql<{ id: string }>(
     `update games
      set title = $3, game_date = $4, game_time = $5, host_name = $6, location_name = $7,
-         address = $8, max_players = $9, notes = $10, updated_at = now()
+         address = $8, max_players = $9, notes = $10, visibility = $11, updated_at = now()
      where id = $1 and created_by = $2
      returning id`,
     [
@@ -469,12 +493,22 @@ export async function updateOwnedGame(userId: string, gameId: string, input: Gam
       input.hostName,
       input.locationName,
       input.address ?? "",
-      input.maxPlayers ?? null,
+      nextMax,
       input.notes ?? "",
+      input.visibility === "invite" || input.visibility === "public" ? input.visibility : "open",
     ],
   );
-  if (!updated[0]) return null;
-  return getMyGame(userId, gameId);
+  if (!updated[0]) return { error: "Only the host can edit this game night.", status: 403 };
+
+  const wasFull = Boolean(existing[0].max_players && going >= existing[0].max_players);
+  const nowOpen = !nextMax || going < nextMax;
+  if (wasFull && nowOpen) {
+    await notifyWaitlistSeatOpened(gameId, input.title || existing[0].title, nextMax);
+  }
+
+  const game = await getMyGame(userId, gameId);
+  if (!game) return { error: "Could not save those changes.", status: 500 };
+  return game;
 }
 
 export async function deleteOwnedGame(userId: string, gameId: string): Promise<boolean> {
